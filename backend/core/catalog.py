@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import sqlite3
@@ -249,6 +250,7 @@ def _ucs_processor():
     return UCSKeywordProcessor()
 
 
+@lru_cache(maxsize=512)
 def _search_expression(query):
     def expression(text):
         parts = []
@@ -264,6 +266,18 @@ def _search_expression(query):
     expanded = _ucs_processor().expand_query_with_tokenization(normalized) if _CJK.search(normalized) else []
     expressions = dict.fromkeys(filter(None, (expression(value) for value in [normalized, *expanded[:12]])))
     return " OR ".join(f"({item})" for item in expressions)
+
+
+def warm_search():
+    """Load the keyword workbook and Chinese tokenizer before the first typed query.
+
+    Both load lazily and take a noticeable moment, which otherwise lands on the
+    first Chinese keystroke and makes search feel stuck.
+    """
+    try:
+        _search_expression("脚步声")
+    except Exception:
+        logging.getLogger(__name__).warning("本地关键词预热未完成，首次查询时重试", exc_info=True)
 
 
 def list_items(db, project_id, *, query="", folder=None, group=None, tag=None, ucs=None, filename_category=None,

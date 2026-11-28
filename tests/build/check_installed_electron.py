@@ -803,6 +803,51 @@ def _exercise_catalog_meter(client: _DevToolsClient, directory: Path, source: Pa
   search.dispatchEvent(new CompositionEvent('compositionend', { data: search.value }));
   await until(() => state.search === '脚步声' && state.total === 131 && state.items.length === 120,
               'IME search results');
+  const fetchBeforeSearch = globalThis.fetch;
+  const catalogRequests = [];
+  let oldResponseReady = false;
+  let finishOldResponse;
+  const oldResponse = new Promise(resolve => { finishOldResponse = resolve; });
+  globalThis.fetch = async (url, options) => {
+    const parsed = new URL(url, location.href);
+    if (!parsed.pathname.endsWith('/catalog')) return fetchBeforeSearch(url, options);
+    catalogRequests.push(parsed.searchParams);
+    const response = await fetchBeforeSearch(url, options);
+    if (parsed.searchParams.get('q') === 'Footstep_000') {
+      oldResponseReady = true;
+      await oldResponse;
+    }
+    return response;
+  };
+  try {
+    search.value = 'Meter reference';
+    search.dispatchEvent(new Event('input'));
+    $('rows').scrollTop = $('rows').scrollHeight;
+    $('rows').dispatchEvent(new Event('scroll'));
+    await until(() => state.total === 1 && state.items[0]?.filename === 'Meter reference mono.wav',
+                'new query after scrolling during debounce');
+    if (catalogRequests.some(params => params.get('q') === 'Meter reference' && params.has('cursor'))) {
+      throw Error('A cursor from the old results was used for the new query');
+    }
+    search.value = 'Footstep_000';
+    search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    await until(() => oldResponseReady, 'delayed old query');
+    search.value = 'Footstep_001';
+    search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    await until(() => state.total === 1 && state.items[0]?.filename === 'Footstep_001.wav',
+                'replacement query');
+    finishOldResponse();
+    await delay(100);
+    if (state.items[0]?.filename !== 'Footstep_001.wav') throw Error('An old response replaced current results');
+    const requestCount = catalogRequests.length;
+    search.value += ' ';
+    search.dispatchEvent(new Event('input'));
+    await delay(250);
+    if (catalogRequests.length !== requestCount) throw Error('Whitespace restarted the same search');
+  } finally {
+    finishOldResponse();
+    globalThis.fetch = fetchBeforeSearch;
+  }
   $('tabAi').click();
   $('aiInput').value = '腳步聲';
   $('aiSend').click();

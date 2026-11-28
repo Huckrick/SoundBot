@@ -20,6 +20,7 @@ from threading import Event
 from unittest.mock import patch
 
 import numpy as np
+import httpx
 from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
@@ -101,6 +102,59 @@ class CoreDeliveryTests(unittest.TestCase):
         response = self.client.get("/api/v1/projects/default/catalog", params=params)
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()
+
+    def test_catalog_reads_keep_health_responsive_while_database_is_locked(self):
+        source = audio_file(self.root / "Footstep.wav")
+        self.import_folder(self.root)
+        file_id = self.items()["files"][0]["id"]
+        db_path = get_db_manager().db_path
+
+        async def check_reads():
+            transport = httpx.ASGITransport(app=main.app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                endpoints = [
+                    ("GET", "/api/v1/projects/default/catalog?q=footstep", None),
+                    ("GET", "/api/v1/projects/default/catalog/folders", None),
+                    ("GET", "/api/v1/projects/default/catalog/facets", None),
+                    ("GET", "/api/v1/projects/default/sources", None),
+                    ("GET", "/api/v1/projects/default/jobs", None),
+                    ("GET", "/api/v1/projects/default/index/status", None),
+                    ("GET", "/api/v1/projects", None),
+                    ("GET", "/api/v1/db/stats", None),
+                    ("POST", "/api/v1/search", {"query": "footstep", "project_id": "default"}),
+                    ("GET", f"/api/v1/files/{file_id}/waveform?project_id=default", None),
+                ]
+                for method, path, body in endpoints:
+                    with self.subTest(path=path), ThreadPoolExecutor(max_workers=1) as pool:
+                        locked, release = Event(), Event()
+
+                        def hold_writer():
+                            connection = sqlite3.connect(db_path)
+                            try:
+                                connection.execute("BEGIN EXCLUSIVE")
+                                locked.set()
+                                release.wait(0.5)
+                            finally:
+                                connection.rollback()
+                                connection.close()
+
+                        writer = pool.submit(hold_writer)
+                        self.assertTrue(await asyncio.to_thread(locked.wait, 2))
+                        started = time.perf_counter()
+                        pending = asyncio.create_task(client.request(method, path, json=body))
+                        try:
+                            await asyncio.sleep(0.02)
+                            health = await client.get("/api/v1/health")
+                            elapsed = time.perf_counter() - started
+                        finally:
+                            release.set()
+                            response = await pending
+                            writer.result(timeout=2)
+                        self.assertEqual(response.status_code, 200, response.text)
+                        self.assertEqual(health.status_code, 200)
+                        self.assertLess(elapsed, 0.3, f"{path} blocked the event loop for {elapsed:.3f}s")
+
+        asyncio.run(check_reads())
 
     def test_thumbnail_and_editor_share_decode_but_keep_their_payloads(self):
         from core.audio_service import get_audio_service

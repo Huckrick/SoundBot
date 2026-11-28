@@ -4,6 +4,21 @@ Release history for SoundBot. Download current Windows and macOS installers from
 
 ## [Unreleased] / 未发布
 
+## [1.0.17] - 2026-11-29
+
+### Fixed / 修复
+
+- Keep database access for library browsing, search, waveform caches, and library management off the API event loop, so an active database writer does not stall unrelated requests. / 将音效库浏览、检索、波形缓存及库管理的数据库操作移出 API 主事件循环，避免数据库写入占用时其他请求一起停住。
+- Prevent scrolling during search debounce from sending a cursor for the previous query. Ignore stale search responses and skip redundant searches for whitespace-only changes. / 输入新关键词等待检索时，滚动列表不会复用上一组结果的分页位置。过期结果不会覆盖当前检索，仅增减首尾空格时不重复查询。
+
+### Changed / 变更
+
+- Warm local keyword expansion at startup and bound its query cache to 512 entries. Starting a query clears the preceding folder, tag, group, or favorites selection. Choosing a sidebar filter after typing narrows the results. / 启动后预热本地关键词扩展，查询缓存最多保留 512 项。开始输入搜索词时清除先前的文件夹、标签、分组或收藏条件，输入后再选择侧栏条件可缩小结果范围。
+
+### Verification / 验证
+
+- Add a real SQLite writer-lock regression covering search, folders, facets, sources, jobs, index status, library lists, statistics, and waveform reads. Extend installed-app checks with debounce scrolling and deliberately delayed stale search responses. / 增加真实 SQLite 写锁竞争测试，覆盖检索、目录、分类、来源、任务、索引状态、库列表、统计及波形读取。安装态测试补充防抖期间滚动与故意延迟的过期检索响应。
+
 ## [1.0.16] - 2026-11-18
 
 ### Fixed / 修复
@@ -342,7 +357,8 @@ This historical prerelease is available as a source tag. The public release list
 - The Windows release gate starts the frozen backend with a clean `PATH` and no system FFmpeg, then requires the complete format matrix, exact waveforms, CLAP, Chroma, hybrid search, `win-unpacked`, and NSIS installer integrity checks to pass before publishing. / Windows 发布门禁会在干净 `PATH`、无系统 FFmpeg 下启动冻结后端，并要求全格式矩阵、精确波形、CLAP、Chroma、混合搜索、`win-unpacked` 与 NSIS 安装包完整性检查全部通过后才允许发布。
 - CI builds Windows x64 and macOS arm64 only on native runners and blocks release creation if any functional smoke test, model check, metadata check, package check, or installer check fails. / CI 仅在原生 runner 构建 Windows x64 与 macOS arm64，并在任一功能冒烟、模型、元数据、应用包或安装包检查失败时阻止创建 Release。
 
-[Unreleased]: https://github.com/Huckrick/SoundBot/compare/v1.0.16...HEAD
+[Unreleased]: https://github.com/Huckrick/SoundBot/compare/v1.0.17...HEAD
+[1.0.17]: https://github.com/Huckrick/SoundBot/compare/v1.0.16...v1.0.17
 [1.0.16]: https://github.com/Huckrick/SoundBot/compare/v1.0.15...v1.0.16
 [1.0.15]: https://github.com/Huckrick/SoundBot/compare/v1.0.14...v1.0.15
 [1.0.14]: https://github.com/Huckrick/SoundBot/compare/v1.0.13...v1.0.14

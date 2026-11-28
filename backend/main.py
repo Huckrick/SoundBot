@@ -35,6 +35,7 @@ import json
 import math
 import functools
 import hmac
+import threading
 from pathlib import Path
 from typing import Optional, List, Dict, Any
 from contextlib import asynccontextmanager
@@ -149,6 +150,7 @@ async def lifespan(app: FastAPI):
     with get_db_manager().get_cursor() as cur:
         initialize(cur)
     await asyncio.to_thread(recover_managed_files)
+    threading.Thread(target=catalog.warm_search, name="soundbot-search-warmup", daemon=True).start()
     try:
         yield
     finally:
@@ -444,7 +446,7 @@ async def _run_catalog_job(job_id, project_id, client_id="default"):
 
 
 async def _start_folder_import(project_id, folder_path, recursive, client_id, background_tasks):
-    db = _require_library(project_id)
+    db = await asyncio.to_thread(_require_library, project_id)
     if not validate_path(folder_path):
         raise SoundBotAPIError("invalid_folder", "无效的来源目录")
     folder = Path(folder_path).expanduser()
@@ -467,7 +469,7 @@ async def import_folder_async(request: schemas.ScanRequest, background_tasks: Ba
 @app.post("/api/v1/import/files", deprecated=True)
 async def import_selected_files(request: schemas.ImportFilesRequest, background_tasks: BackgroundTasks):
     project_id = request.project_id or config.CURRENT_PROJECT_ID
-    db = _require_library(project_id)
+    db = await asyncio.to_thread(_require_library, project_id)
     accepted, rejected = [], []
     for value in dict.fromkeys(request.file_paths):
         candidate = Path(value)
@@ -511,19 +513,23 @@ async def get_background_job(job_id: str):
 
 
 @app.get("/api/v1/projects/{project_id}/jobs")
-async def list_library_jobs(project_id: str):
+def list_library_jobs(project_id: str):
     db = _require_library(project_id)
-    return await asyncio.to_thread(catalog.list_jobs, db, project_id)
+    return catalog.list_jobs(db, project_id)
 
 
 @app.delete("/api/v1/jobs/{job_id}")
 async def cancel_background_job(job_id: str):
     db = get_db_manager()
-    with db.get_cursor() as cur:
-        cur.execute("""UPDATE jobs SET cancel_requested=1,
-            stage=CASE WHEN state='pending' THEN 'paused' ELSE stage END,
-            state=CASE WHEN state='pending' THEN 'cancelled' ELSE state END
-            WHERE id=? AND state IN ('pending','running')""", (job_id,))
+
+    def cancel():
+        with db.get_cursor() as cur:
+            cur.execute("""UPDATE jobs SET cancel_requested=1,
+                stage=CASE WHEN state='pending' THEN 'paused' ELSE stage END,
+                state=CASE WHEN state='pending' THEN 'cancelled' ELSE state END
+                WHERE id=? AND state IN ('pending','running')""", (job_id,))
+
+    await asyncio.to_thread(cancel)
     return await get_background_job(job_id)
 
 
@@ -531,13 +537,15 @@ async def cancel_background_job(job_id: str):
 async def resume_background_job(job_id: str, background_tasks: BackgroundTasks):
     db = get_db_manager()
     job = await get_background_job(job_id)
-    _require_library(job["project_id"])
-    with db.get_cursor() as cur:
-        row = cur.execute("""UPDATE jobs SET state='pending',stage='queued',cancel_requested=0,
-            error_message=NULL,error_code=NULL WHERE id=? AND kind='catalog_import'
-            AND state IN ('cancelled','failed') RETURNING id""", (job_id,)).fetchone()
-        if not row:
-            raise SoundBotAPIError("job_not_resumable", "此任务无法继续", status_code=409)
+    await asyncio.to_thread(_require_library, job["project_id"])
+    def resume():
+        with db.get_cursor() as cur:
+            return cur.execute("""UPDATE jobs SET state='pending',stage='queued',cancel_requested=0,
+                error_message=NULL,error_code=NULL WHERE id=? AND kind='catalog_import'
+                AND state IN ('cancelled','failed') RETURNING id""", (job_id,)).fetchone()
+
+    if not await asyncio.to_thread(resume):
+        raise SoundBotAPIError("job_not_resumable", "此任务无法继续", status_code=409)
     background_tasks.add_task(_run_catalog_job, job_id, job["project_id"])
     return {"job_id": job_id}
 
@@ -546,7 +554,7 @@ async def resume_background_job(job_id: str, background_tasks: BackgroundTasks):
 async def retry_background_job(job_id: str, background_tasks: BackgroundTasks):
     job = await get_background_job(job_id)
     project_id = job["project_id"]
-    db = _require_library(project_id)
+    db = await asyncio.to_thread(_require_library, project_id)
     if job["kind"] != "catalog_import" or job["state"] != "completed":
         raise SoundBotAPIError("job_not_retryable", "请等待导入结束后重试失败项", status_code=409)
     try:
@@ -565,7 +573,6 @@ async def list_library_items(project_id: str, q: str = Query("", max_length=300)
                              channels: int = None, min_duration: float = None, max_duration: float = None,
                              sort: str = "newest", limit: int = Query(100, ge=1, le=200),
                              cursor: str = None, include_total: bool = True):
-    db = _require_library(project_id)
     decoded = None
     if cursor is not None:
         try:
@@ -575,31 +582,37 @@ async def list_library_items(project_id: str, q: str = Query("", max_length=300)
                 raise ValueError
         except ValueError:
             raise SoundBotAPIError("invalid_cursor", "无效的分页位置")
-    return await asyncio.to_thread(
-        catalog.list_items, db, project_id, query=q, folder=folder, group=group, tag=tag,
-        ucs=ucs, filename_category=filename_category, favorite=favorite,
-        audio_format=format, channels=channels, min_duration=min_duration,
-        max_duration=max_duration, sort=sort, limit=limit, cursor=decoded, count=include_total and not cursor
-    )
+
+    def search():
+        # Keep every SQLite call off the event loop: with a rollback journal a busy
+        # writer would otherwise freeze all requests while the search waits.
+        db = _require_library(project_id)
+        return catalog.list_items(
+            db, project_id, query=q, folder=folder, group=group, tag=tag,
+            ucs=ucs, filename_category=filename_category, favorite=favorite,
+            audio_format=format, channels=channels, min_duration=min_duration,
+            max_duration=max_duration, sort=sort, limit=limit, cursor=decoded, count=include_total and not cursor
+        )
+
+    return await asyncio.to_thread(search)
 
 
 @app.get("/api/v1/projects/{project_id}/catalog/folders")
-async def list_library_folders(project_id: str, folder: str = None):
-    return await asyncio.to_thread(catalog.folders, _require_library(project_id), project_id, folder)
+def list_library_folders(project_id: str, folder: str = None):
+    return catalog.folders(_require_library(project_id), project_id, folder)
 
 
 @app.get("/api/v1/projects/{project_id}/catalog/items/{file_id}")
-async def get_library_item(project_id: str, file_id: str):
-    result = await asyncio.to_thread(catalog.list_items, _require_library(project_id), project_id,
-                                     file_id=file_id, limit=1)
+def get_library_item(project_id: str, file_id: str):
+    result = catalog.list_items(_require_library(project_id), project_id, file_id=file_id, limit=1)
     if not result["files"]:
         raise SoundBotAPIError("file_not_found", "素材已移出音效库", status_code=404)
     return result["files"][0]
 
 
 @app.get("/api/v1/projects/{project_id}/catalog/facets")
-async def get_library_facets(project_id: str):
-    return await asyncio.to_thread(catalog.facets, _require_library(project_id), project_id)
+def get_library_facets(project_id: str):
+    return catalog.facets(_require_library(project_id), project_id)
 
 
 class TagFolderCreate(BaseModel):
@@ -613,45 +626,47 @@ class TagFolderAssignment(BaseModel):
 
 @app.post("/api/v1/projects/{project_id}/catalog/tag-folders", status_code=201)
 async def create_library_tag_folder(project_id: str, request: TagFolderCreate):
-    db = _require_library(project_id)
+    db = await asyncio.to_thread(_require_library, project_id)
     try:
         folder = await asyncio.to_thread(catalog.create_tag_folder, db, project_id, request.name)
     except ValueError as exc:
         raise SoundBotAPIError("invalid_tag_folder_name", str(exc)) from exc
     if folder is None:
-        _require_library(project_id)
+        await asyncio.to_thread(_require_library, project_id)
         raise SoundBotAPIError("tag_folder_name_exists", "同名标签夹已存在", status_code=409)
     return folder
 
 
 @app.delete("/api/v1/projects/{project_id}/catalog/tag-folders/{folder_id}", status_code=204)
 async def delete_library_tag_folder(project_id: str, folder_id: str):
-    removed = await asyncio.to_thread(catalog.delete_tag_folder, _require_library(project_id), project_id, folder_id)
+    db = await asyncio.to_thread(_require_library, project_id)
+    removed = await asyncio.to_thread(catalog.delete_tag_folder, db, project_id, folder_id)
     if not removed:
         raise SoundBotAPIError("tag_folder_not_found", "标签夹不存在", status_code=404)
 
 
 @app.put("/api/v1/projects/{project_id}/catalog/tag-folder-assignment", status_code=204)
 async def set_library_tag_folder(project_id: str, request: TagFolderAssignment):
-    assigned = await asyncio.to_thread(catalog.place_tag, _require_library(project_id), project_id,
+    db = await asyncio.to_thread(_require_library, project_id)
+    assigned = await asyncio.to_thread(catalog.place_tag, db, project_id,
                                        request.tag, request.folder_id)
     if not assigned:
         raise SoundBotAPIError("tag_folder_not_found", "标签夹不存在", status_code=404)
 
 
 @app.get("/api/v1/projects/{project_id}/catalog/items/{file_id}/groups")
-async def get_asset_groups(project_id: str, file_id: str):
-    return await asyncio.to_thread(catalog.asset_groups, _require_library(project_id), project_id, file_id)
+def get_asset_groups(project_id: str, file_id: str):
+    return catalog.asset_groups(_require_library(project_id), project_id, file_id)
 
 
 @app.get("/api/v1/projects/{project_id}/sources")
-async def list_library_sources(project_id: str):
-    return await asyncio.to_thread(catalog.sources, _require_library(project_id), project_id)
+def list_library_sources(project_id: str):
+    return catalog.sources(_require_library(project_id), project_id)
 
 
 @app.post("/api/v1/projects/{project_id}/sources/{source_id}/scan")
 async def scan_library_source(project_id: str, source_id: str, background_tasks: BackgroundTasks):
-    db = _require_library(project_id)
+    db = await asyncio.to_thread(_require_library, project_id)
     try:
         job_id = await asyncio.to_thread(catalog.create_import, db, project_id, source_id=source_id)
     except ValueError as exc:
@@ -662,7 +677,8 @@ async def scan_library_source(project_id: str, source_id: str, background_tasks:
 
 @app.delete("/api/v1/projects/{project_id}/sources/{source_id}")
 async def remove_library_source(project_id: str, source_id: str):
-    removed = await asyncio.to_thread(catalog.remove_source, _require_library(project_id), project_id, source_id)
+    db = await asyncio.to_thread(_require_library, project_id)
+    removed = await asyncio.to_thread(catalog.remove_source, db, project_id, source_id)
     if removed is None:
         raise SoundBotAPIError("source_not_found", "来源目录不存在", status_code=404)
     return {"removed": removed}
@@ -676,7 +692,8 @@ class RemoveCatalogFolder(BaseModel):
 async def remove_catalog_folder(project_id: str, request: RemoveCatalogFolder):
     if "\x00" in request.path or not Path(request.path).is_absolute():
         raise SoundBotAPIError("invalid_folder_path", "请选择可用的素材目录")
-    removed = await asyncio.to_thread(catalog.remove_folder_items, _require_library(project_id),
+    db = await asyncio.to_thread(_require_library, project_id)
+    removed = await asyncio.to_thread(catalog.remove_folder_items, db,
                                      project_id, request.path)
     return {"removed": removed}
 
@@ -689,7 +706,8 @@ class DismissCatalogFolder(RemoveCatalogFolder):
 async def dismiss_catalog_folder(project_id: str, request: DismissCatalogFolder):
     if "\x00" in request.path or not Path(request.path).is_absolute():
         raise SoundBotAPIError("invalid_folder_path", "请选择可用的素材目录")
-    return await asyncio.to_thread(catalog.dismiss_folder, _require_library(project_id), project_id,
+    db = await asyncio.to_thread(_require_library, project_id)
+    return await asyncio.to_thread(catalog.dismiss_folder, db, project_id,
                                    request.path, remove_import=request.remove_import)
 
 
@@ -701,7 +719,7 @@ class LibraryItemUpdate(BaseModel):
 
 @app.post("/api/v1/projects/{project_id}/catalog/update")
 async def update_library_items(project_id: str, request: LibraryItemUpdate):
-    db = _require_library(project_id)
+    db = await asyncio.to_thread(_require_library, project_id)
     if not 1 <= len(request.ids) <= 500:
         raise SoundBotAPIError("invalid_selection", "请一次选择 1 至 500 条素材")
     if request.action == "tags":
@@ -740,7 +758,7 @@ class RelocateRequest(BaseModel):
 async def relocate_library_items(project_id: str, request: RelocateRequest, background_tasks: BackgroundTasks):
     import sqlite3
 
-    db = _require_library(project_id)
+    db = await asyncio.to_thread(_require_library, project_id)
     if bool(request.file_id) == bool(request.source_id) or not Path(request.destination).is_absolute():
         raise SoundBotAPIError("invalid_relocation", "请选择素材或来源目录的新位置")
     try:
@@ -762,7 +780,7 @@ async def relocate_library_items(project_id: str, request: RelocateRequest, back
 
 
 @app.get("/api/v1/db/files")
-async def get_all_db_files(
+def get_all_db_files(
     limit: int = Query(default=200, ge=1, le=500),
     cursor: Optional[int] = Query(default=None, ge=1),
 ):
@@ -809,7 +827,7 @@ async def get_all_db_files(
 
 
 @app.get("/api/v1/db/file/{path:path}")
-async def get_db_file(path: str):
+def get_db_file(path: str):
     """
     获取单个文件详情
 
@@ -839,7 +857,7 @@ async def get_db_file(path: str):
 
 
 @app.put("/api/v1/db/file/{path:path}/tags")
-async def update_file_tags(path: str, payload: schemas.TagsRequest | List[str] = Body(...)):
+def update_file_tags(path: str, payload: schemas.TagsRequest | List[str] = Body(...)):
     tags = payload.tags if isinstance(payload, schemas.TagsRequest) else payload
     if not get_db_manager().update_tags(path, tags, config.CURRENT_PROJECT_ID):
         raise SoundBotAPIError("file_not_found", "素材不存在", status_code=404)
@@ -850,7 +868,7 @@ async def update_file_tags(path: str, payload: schemas.TagsRequest | List[str] =
 async def delete_db_file(path: str):
     db = get_db_manager()
     project_id = config.CURRENT_PROJECT_ID
-    record = db.get_file(path, project_id)
+    record = await asyncio.to_thread(db.get_file, path, project_id)
     if not record:
         raise SoundBotAPIError("file_not_found", "素材不存在", status_code=404)
     await asyncio.to_thread(catalog.mutate_items, db, project_id, [record.file_uuid], "remove", None)
@@ -858,7 +876,7 @@ async def delete_db_file(path: str):
 
 
 @app.get("/api/v1/db/stats")
-async def get_db_stats():
+def get_db_stats():
     """
     获取数据库统计信息
     """
@@ -880,8 +898,9 @@ async def get_db_stats():
 
 @app.post("/api/v1/search", response_model=schemas.SearchResponse)
 async def search_audio(request: schemas.SearchRequest):
+    db = await asyncio.to_thread(_require_library, request.project_id)
     payload = await asyncio.to_thread(
-        catalog.list_items, _require_library(request.project_id), request.project_id,
+        catalog.list_items, db, request.project_id,
         query=request.query, audio_format=request.format, channels=request.channels,
         sample_rate=request.sample_rate, min_duration=request.min_duration,
         max_duration=request.max_duration, limit=request.page_size,
@@ -932,13 +951,13 @@ async def _waveform_payload(file_path: str, project_id: str, *, cached_only: boo
 
     service = get_audio_service()
     db_manager = get_db_manager()
-    record = db_manager.get_file(file_path, project_id)
+    record = await asyncio.to_thread(db_manager.get_file, file_path, project_id)
     work = _run_thumbnail_work if background else _run_audio_work
     try:
         fingerprint = await work(service.fingerprint, file_path)
         cached_peaks = record.get_peaks() if record else None
         artifact = (
-            db_manager.get_artifact(project_id, record.file_uuid, "waveform")
+            await asyncio.to_thread(db_manager.get_artifact, project_id, record.file_uuid, "waveform")
             if record else None
         )
         if (
@@ -979,7 +998,8 @@ async def _waveform_payload(file_path: str, project_id: str, *, cached_only: boo
                     None if record else await _run_audio_work(service.probe, file_path)
                 )
                 if record:
-                    updated = db_manager.update_peaks(
+                    updated = await asyncio.to_thread(
+                        db_manager.update_peaks,
                         file_path,
                         waveform.peaks,
                         project_id,
@@ -1019,7 +1039,8 @@ async def _waveform_payload(file_path: str, project_id: str, *, cached_only: boo
         return payload.copy()
     except AudioServiceError as exc:
         if record:
-            db_manager.set_artifact_state(
+            await asyncio.to_thread(
+                db_manager.set_artifact_state,
                 project_id,
                 record.file_uuid,
                 "waveform",
@@ -1039,19 +1060,27 @@ async def _waveform_payload(file_path: str, project_id: str, *, cached_only: boo
 @app.get("/api/v1/files/{file_id}/waveform")
 async def get_file_waveform(file_id: str, project_id: Optional[str] = None):
     effective_project = project_id or getattr(config, 'CURRENT_PROJECT_ID', 'default')
-    record = get_db_manager().get_file_by_uuid(file_id, effective_project)
+    record = await asyncio.to_thread(get_db_manager().get_file_by_uuid, file_id, effective_project)
     if not record:
         raise SoundBotAPIError("file_not_found", "文件不存在", status_code=404)
     return await _waveform_payload(record.path, effective_project)
+
+
+async def _library_record(project_id: str, file_id: str):
+    def load():
+        return _require_library(project_id).get_file_by_uuid(file_id, project_id)
+
+    record = await asyncio.to_thread(load)
+    if not record:
+        raise SoundBotAPIError("file_not_found", "文件不存在", status_code=404)
+    return record
 
 
 @app.get("/api/v1/files/{file_id}/artwork")
 async def get_file_artwork(file_id: str, project_id: str):
     from core.audio_service import AudioServiceError, get_audio_service
 
-    record = _require_library(project_id).get_file_by_uuid(file_id, project_id)
-    if not record:
-        raise SoundBotAPIError("file_not_found", "文件不存在", status_code=404)
+    record = await _library_record(project_id, file_id)
     try:
         loop = asyncio.get_running_loop()
         cover = await loop.run_in_executor(_artwork_executor, get_audio_service().artwork, record.path)
@@ -1069,9 +1098,7 @@ async def get_file_artwork(file_id: str, project_id: str):
 async def get_file_details(file_id: str, project_id: str):
     from core.audio_service import AudioServiceError, get_audio_service
 
-    record = _require_library(project_id).get_file_by_uuid(file_id, project_id)
-    if not record:
-        raise SoundBotAPIError("file_not_found", "文件不存在", status_code=404)
+    record = await _library_record(project_id, file_id)
     try:
         return await _run_audio_work(get_audio_service().details, record.path)
     except AudioServiceError as exc:
@@ -1085,7 +1112,7 @@ async def get_waveforms_batch(request: schemas.WaveformBatchRequest):
 
     async def load(file_id: str) -> Dict[str, Any]:
         async with semaphore:
-            record = get_db_manager().get_file_by_uuid(file_id, project_id)
+            record = await asyncio.to_thread(get_db_manager().get_file_by_uuid, file_id, project_id)
             if not record:
                 return {
                     "file_id": file_id,
@@ -1122,7 +1149,7 @@ async def get_playback_source(file_id: str, project_id: Optional[str] = None):
     from core.audio_service import get_audio_service, AudioServiceError
 
     effective_project = project_id or getattr(config, 'CURRENT_PROJECT_ID', 'default')
-    record = get_db_manager().get_file_by_uuid(file_id, effective_project)
+    record = await asyncio.to_thread(get_db_manager().get_file_by_uuid, file_id, effective_project)
     if not record:
         raise SoundBotAPIError("file_not_found", "文件不存在", status_code=404)
     service = get_audio_service()
@@ -1179,14 +1206,14 @@ async def get_audio(file_path: str = PathParam(..., description="音频文件路
 # ==================== 索引状态 ====================
 
 @app.get("/api/v1/index/status", response_model=schemas.IndexStatus)
-async def get_index_status():
+def get_index_status():
     total = get_db_manager().get_file_count(config.CURRENT_PROJECT_ID)
     return schemas.IndexStatus(total_files=total, indexed_files=total)
 
 
 @app.get("/api/v1/projects/{project_id}/index/status")
 async def get_project_index_status(project_id: str):
-    db = _require_library(project_id)
+    db = await asyncio.to_thread(_require_library, project_id)
     total, indexed, artifacts = await asyncio.gather(
         asyncio.to_thread(db.get_file_count, project_id),
         asyncio.to_thread(catalog.keyword_count, db, project_id),
@@ -1204,7 +1231,7 @@ async def _run_library_maintenance(project_id, work, db, job_id):
 
 @app.post("/api/v1/projects/{project_id}/index/rebuild")
 async def rebuild_project_index(project_id: str, background_tasks: BackgroundTasks):
-    db = _require_library(project_id)
+    db = await asyncio.to_thread(_require_library, project_id)
     job_id = await asyncio.to_thread(db.create_job, project_id, "keyword_rebuild")
     background_tasks.add_task(_run_library_maintenance, project_id, catalog.rebuild_job, db, job_id)
     return {"job_id": job_id, "state": "pending"}
@@ -1212,14 +1239,14 @@ async def rebuild_project_index(project_id: str, background_tasks: BackgroundTas
 
 @app.post("/api/v1/projects/{project_id}/catalog/refresh-metadata")
 async def refresh_library_metadata(project_id: str, background_tasks: BackgroundTasks):
-    db = _require_library(project_id)
+    db = await asyncio.to_thread(_require_library, project_id)
     job_id = await asyncio.to_thread(db.create_job, project_id, "metadata_refresh")
     background_tasks.add_task(_run_library_maintenance, project_id, catalog.refresh_metadata_job, db, job_id)
     return {"job_id": job_id, "state": "pending"}
 
 
 @app.get("/api/v1/files")
-async def get_indexed_files(
+def get_indexed_files(
     project_id: Optional[str] = None,
     limit: int = Query(default=200, ge=1, le=500),
     cursor: Optional[int] = Query(default=None, ge=1),
@@ -1249,7 +1276,7 @@ async def get_indexed_files(
 
 
 @app.post("/api/v1/projects")
-async def create_project(request: schemas.CreateProjectRequest):
+def create_project(request: schemas.CreateProjectRequest):
     """
     创建新工程
 
@@ -1283,7 +1310,7 @@ async def create_project(request: schemas.CreateProjectRequest):
 
 
 @app.get("/api/v1/projects")
-async def get_all_projects():
+def get_all_projects():
     """
     获取所有工程列表
     """
@@ -1307,7 +1334,7 @@ async def get_all_projects():
 # 注意：/api/v1/projects/recent 必须在 /api/v1/projects/{project_id} 之前定义
 # 否则 FastAPI 会将 "recent" 匹配为 project_id 参数
 @app.get("/api/v1/projects/recent")
-async def get_recent_projects(limit: int = 10):
+def get_recent_projects(limit: int = 10):
     """
     获取最近使用的工程列表
     """
@@ -1335,7 +1362,7 @@ async def get_project(project_id: str):
     """
     try:
         db_manager = get_db_manager()
-        project = db_manager.get_project(project_id)
+        project = await asyncio.to_thread(db_manager.get_project, project_id)
 
         if not project:
             raise SoundBotAPIError(
@@ -1343,7 +1370,7 @@ async def get_project(project_id: str):
             )
 
         # 添加文件数量
-        project['file_count'] = db_manager.get_project_file_count(project_id)
+        project['file_count'] = await asyncio.to_thread(db_manager.get_project_file_count, project_id)
 
         return project
     except SoundBotAPIError:
@@ -1354,7 +1381,7 @@ async def get_project(project_id: str):
 
 
 @app.put("/api/v1/projects/{project_id}")
-async def update_project(project_id: str, request: schemas.UpdateProjectRequest):
+def update_project(project_id: str, request: schemas.UpdateProjectRequest):
     """
     更新工程信息
     """
@@ -1389,7 +1416,7 @@ async def update_project(project_id: str, request: schemas.UpdateProjectRequest)
 
 @app.delete("/api/v1/projects/{project_id}")
 async def delete_project(project_id: str):
-    db = _require_library(project_id)
+    db = await asyncio.to_thread(_require_library, project_id)
     _projects_deleting.add(project_id)
     try:
         await asyncio.to_thread(db.request_project_job_cancellation, project_id)
@@ -1406,15 +1433,16 @@ async def delete_project(project_id: str):
 
 @app.post("/api/v1/projects/{project_id}/switch")
 async def switch_project(project_id: str):
-    db = _require_library(project_id)
-    db.add_to_recent_projects(project_id)
+    db = await asyncio.to_thread(_require_library, project_id)
+    await asyncio.to_thread(db.add_to_recent_projects, project_id)
     config.CURRENT_PROJECT_ID = project_id
+    project = await asyncio.to_thread(db.get_project, project_id)
     return {"success": True, "project_id": project_id,
-            "project_name": db.get_project(project_id)["name"]}
+            "project_name": project["name"]}
 
 
 @app.get("/api/v1/projects/{project_id}/files")
-async def get_project_files(
+def get_project_files(
     project_id: str,
     limit: int = Query(default=200, ge=1, le=500),
     cursor: Optional[int] = Query(default=None, ge=1),
@@ -1456,7 +1484,7 @@ class UpdateFolderRequest(BaseModel):
 
 
 @app.get("/api/v1/projects/{project_id}/folders")
-async def get_user_folders(project_id: str):
+def get_user_folders(project_id: str):
     """
     获取指定工程的所有用户自定义文件夹
     """
@@ -1498,13 +1526,14 @@ async def create_user_folder(project_id: str, request: CreateFolderRequest):
             db_manager = get_db_manager()
             if project_id in _projects_deleting:
                 raise HTTPException(status_code=409, detail="工程正在删除")
-            if not db_manager.get_project(project_id):
+            if not await asyncio.to_thread(db_manager.get_project, project_id):
                 raise HTTPException(status_code=404, detail="工程不存在")
 
             import uuid
             folder_id = f"folder_{uuid.uuid4().hex[:8]}"
-            sort_order = len(db_manager.get_user_folders(project_id))
-            success = db_manager.create_user_folder(
+            sort_order = len(await asyncio.to_thread(db_manager.get_user_folders, project_id))
+            success = await asyncio.to_thread(
+                db_manager.create_user_folder,
                 folder_id=folder_id,
                 project_id=project_id,
                 name=request.name,
@@ -1528,7 +1557,7 @@ async def create_user_folder(project_id: str, request: CreateFolderRequest):
 
 
 @app.put("/api/v1/projects/{project_id}/folders/{folder_id}")
-async def update_user_folder(project_id: str, folder_id: str, request: UpdateFolderRequest):
+def update_user_folder(project_id: str, folder_id: str, request: UpdateFolderRequest):
     db = _require_library(project_id)
     folder = db.get_user_folder(folder_id)
     if not folder or folder["project_id"] != project_id:
@@ -1539,7 +1568,7 @@ async def update_user_folder(project_id: str, folder_id: str, request: UpdateFol
 
 
 @app.delete("/api/v1/projects/{project_id}/folders/{folder_id}")
-async def delete_user_folder(project_id: str, folder_id: str):
+def delete_user_folder(project_id: str, folder_id: str):
     db = _require_library(project_id)
     folder = db.get_user_folder(folder_id)
     if not folder or folder["project_id"] != project_id:
@@ -1550,7 +1579,7 @@ async def delete_user_folder(project_id: str, folder_id: str):
 
 
 @app.get("/api/v1/projects/{project_id}/folder-mappings")
-async def get_imported_folder_mappings(project_id: str, user_folder_id: Optional[str] = None):
+def get_imported_folder_mappings(project_id: str, user_folder_id: Optional[str] = None):
     """
     获取导入文件夹的映射关系
     """
@@ -1605,7 +1634,7 @@ async def ai_chat(request: schemas.AIChatRequest):
     try:
         project_id = request.project_id or "default"
         db_manager = get_db_manager()
-        if not is_safe_project_id(project_id) or not db_manager.get_project(project_id):
+        if not is_safe_project_id(project_id) or not await asyncio.to_thread(db_manager.get_project, project_id):
             raise SoundBotAPIError(
                 "project_not_found", "工程不存在", status_code=404,
                 details={"project_id": project_id},

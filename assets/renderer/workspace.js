@@ -815,6 +815,9 @@
             return;
         }
         if (!state.library || (!reset && (listRequest || (navigation !== 'previous' && !state.cursor)))) return;
+        // While a new query is debouncing, the visible cursor still belongs to the previous
+        // result set. Paging with it would mix old positions into the new query.
+        if (!reset && listQueryKey !== catalogKey()) return;
         if (reset) {
             listRequest?.abort();
             if (listQueryKey !== catalogKey()) previewBatch?.abort();
@@ -1130,13 +1133,17 @@
         });
     };
 
-    async function setFilter(filter) {
-        previewBatch?.abort();
+    function applyFilter(filter) {
         state.filter = filter;
         $('tree').querySelectorAll('[data-folder]').forEach(row => row.classList.toggle('sel',
             Boolean(filter.folder) && folderKey(row.dataset.folder) === folderKey(filter.folder)));
         updateTagSelection();
         renderFilterSummary();
+    }
+
+    async function setFilter(filter) {
+        previewBatch?.abort();
+        applyFilter(filter);
         if (isLibrary()) return loadItems(true);
         return timeline()?.loadDock();
     }
@@ -2601,7 +2608,7 @@
         labelInspector();
         syncBottomStage();
         const searchInput = $('searchInput');
-        const updateSearch = (delay = 170) => {
+        const updateSearch = (delay = 170, force = false) => {
             clearTimeout(searchTimer);
             if (!isLibrary()) {
                 const filter = $('wwiseFilter');
@@ -2609,15 +2616,26 @@
                 filter.dispatchEvent(new Event('input'));
                 return;
             }
-            assistantRequest?.abort();
+            const previous = state.search.trim();
+            const next = searchInput.value.trim();
+            // Starting a new search covers the whole library, like the assistant does.
+            // A sidebar folder/tag/group picked earlier otherwise silently scopes the
+            // query and makes matches look missing. Picking a folder after typing still narrows.
+            if (!previous && next && Object.keys(state.filter).length) applyFilter({});
             state.search = searchInput.value;
+            // Avoid duplicate reloads (input + compositionend, whitespace-only edits).
+            if (!force && previous === next && listQueryKey === catalogKey() && !listRequest) {
+                renderSortControls();
+                return;
+            }
+            assistantRequest?.abort();
             listRequest?.abort();
             searchTimer = setTimeout(() => attempt(() => loadItems(true)), delay);
         };
         searchInput.oninput = event => { if (!event.isComposing) updateSearch(); };
         searchInput.addEventListener('compositionend', () => updateSearch());
         searchInput.onkeydown = event => {
-            if (event.key === 'Enter' && !event.isComposing) updateSearch(0);
+            if (event.key === 'Enter' && !event.isComposing) updateSearch(0, true);
         };
         for (const id of ['filterFormat', 'filterChannels', 'filterDuration']) $(id).onchange = () => attempt(() => loadItems(true));
         on('groupToggle', async () => {
