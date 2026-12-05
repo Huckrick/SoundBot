@@ -372,6 +372,11 @@ def _renderer_smoke_expression(
     folder_path = json.dumps(str(folder_fixture.parent.resolve()), ensure_ascii=False)
     wma_path = json.dumps(str(wma_fixture.resolve()), ensure_ascii=False)
     timeout_ms = max(30_000, int(timeout_seconds * 1000))
+    hosts = ["wwise"]
+    if (REPO_ROOT / "backend" / "core" / "audivren.py").is_file():
+        hosts.append("audivren")
+    hosts.extend(("fmod", "cri"))
+    expected_hosts = json.dumps(hosts)
     return f"""
 (async () => {{
   const api = globalThis.electronAPI;
@@ -618,15 +623,18 @@ def _renderer_smoke_expression(
   await until(() => wwiseTab.getAttribute('aria-selected') === 'true', 'middleware workspace');
   if (wwiseTab.textContent !== SoundBotI18n.t('中间件工作台')) throw new Error('middleware workspace label missing');
   const hostSelector = document.getElementById('middlewareHost');
-  if ([...hostSelector.options].map(option => option.value).join() !== 'wwise,fmod,cri') {{
-    throw new Error('middleware host choices are incomplete');
+  const expectedHosts = {expected_hosts};
+  const actualHosts = [...hostSelector.options].map(option => option.value);
+  if (actualHosts.join() !== expectedHosts.join()) {{
+    throw new Error(`middleware hosts: expected ${{expectedHosts.join()}}, got ${{actualHosts.join()}}`);
   }}
-  for (const host of ['fmod', 'cri', 'wwise']) {{
+  for (const host of [...expectedHosts.slice(1), 'wwise']) {{
     hostSelector.value = host;
     hostSelector.dispatchEvent(new Event('change', {{ bubbles: true }}));
     await until(() => document.getElementById('middlewareSettingsHost').value === host && !hostSelector.disabled,
       `middleware host ${{host}}`);
-    const exportLabel = SoundBotI18n.t(host === 'wwise' ? '渲染并导回 Wwise' : '渲染新 WAV');
+    const exportLabel = SoundBotI18n.t(host === 'wwise' ? '渲染并导回 Wwise'
+      : host === 'audivren' ? '交付到 Audivren' : '渲染新 WAV');
     if (document.getElementById('btnExportWwise').textContent !== exportLabel) {{
       throw new Error(`incorrect delivery mode for ${{host}}`);
     }}
@@ -848,6 +856,15 @@ def _exercise_catalog_meter(client: _DevToolsClient, directory: Path, source: Pa
     finishOldResponse();
     globalThis.fetch = fetchBeforeSearch;
   }
+  const assistant = await workspace.desktop.aiConfig.get();
+  const embedding = assistant.embedding.provider;
+  const offline = await workspace.desktop.aiConfig.save({
+    llm_provider: 'lm_studio',
+    llm_config: { base_url: 'http://127.0.0.1:1/v1', model: 'offline-keyword-fixture' },
+    embedding_provider: embedding,
+    embedding_config: assistant.embedding.config[embedding] || {}
+  });
+  if (!offline?.success) throw Error('Could not configure the isolated offline assistant test');
   $('tabAi').click();
   $('aiInput').value = '腳步聲';
   $('aiSend').click();
@@ -1221,6 +1238,9 @@ def main() -> int:
             "APPDATA": str(appdata),
             "LOCALAPPDATA": str(local_appdata),
             "SOUNDBOT_USER_DATA_DIR": str(user_data),
+            "AUDIVREN_AAPI_REGISTRY": str(fixture_root / "aapi-registry"),
+            "NO_PROXY": "127.0.0.1,localhost",
+            "no_proxy": "127.0.0.1,localhost",
             "ELECTRON_ENABLE_LOGGING": "true",
             "ELECTRON_LOG_FILE": str(electron_log),
             "HF_HUB_OFFLINE": "1",

@@ -149,6 +149,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ needs.validate-release.outputs.release_sha }}
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Setup Python
@@ -331,6 +332,10 @@ jobs:
             exit 1
           fi
 
+      - name: Load the installed-app check from this workflow revision
+        shell: bash
+        run: git show "$GITHUB_SHA^{commit}:tests/build/check_installed_electron.py" > tests/build/.release_installed_electron.py
+
       - name: Smoke packaged macOS offline library
         env:
           RELEASE_TAG: ${{ needs.validate-release.outputs.release_tag }}
@@ -370,7 +375,7 @@ jobs:
           python tests/build/check_frozen_audio_matrix.py \
             --base-url http://127.0.0.1:18766 \
             --fixture-root "$RUNNER_TEMP/soundbot-macos-packaged-fixtures"
-          python tests/build/check_installed_electron.py \
+          python tests/build/.release_installed_electron.py \
             --executable "$APP_PATH/Contents/MacOS/SoundBot" \
             --fixture-root "$RUNNER_TEMP/soundbot-macos-electron-fixtures"
 
@@ -395,6 +400,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ needs.validate-release.outputs.release_sha }}
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Setup Python
@@ -682,6 +688,10 @@ jobs:
           if (-not $fixture) { throw 'VST3 gain fixture is missing' }
           "SOUNDBOT_TEST_VST3=$($fixture.FullName)" >> $env:GITHUB_ENV
 
+      - name: Load the installed-app check from this workflow revision
+        shell: bash
+        run: git show "$GITHUB_SHA^{commit}:tests/build/check_installed_electron.py" > tests/build/.release_installed_electron.py
+
       - name: Install NSIS and smoke-test installed Electron
         shell: powershell
         run: |
@@ -712,7 +722,7 @@ jobs:
 
           $originalPath = $env:PATH
           $env:PATH = Join-Path $env:SystemRoot 'System32'
-          & $pythonExe tests/build/check_installed_electron.py `
+          & $pythonExe tests/build/.release_installed_electron.py `
             --executable $installedExe `
             --fixture-root "$env:RUNNER_TEMP\soundbot-installed-electron-smoke % # + (中文)" `
             --vst-fixture $env:SOUNDBOT_TEST_VST3 `
