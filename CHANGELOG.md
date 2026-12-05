@@ -4,6 +4,22 @@ Release history for SoundBot. Download current Windows and macOS installers from
 
 ## [Unreleased] / 未发布
 
+## [1.1.0] - 2026-12-05
+
+### Added / 新增
+
+- Choose Audivren in the Middleware Workspace to connect automatically to Audivren Studio v0.2.0 running under the same desktop account. See permissions and revoke access in Studio’s Automation & AAPI settings. / 在中间件工作台选择 Audivren，即可自动连接同一系统账户下运行的 Audivren Studio v0.2.0。在 Studio 的「自动化与 AAPI」中查看权限或撤销授权。
+- Select an Audivren Asset to load its original audio and waveform into the timeline. Audition it, edit its clips and effects, and deliver a replacement that keeps the Asset ID and references. / 选择已有 Audivren 素材，将原音频和波形载入时间线。试听并编辑剪辑和效果，然后交付替换音频，保留素材 ID 和引用。
+- Choose Add asset under a WorkUnit, then deliver your mix with a SoundBank selection. Studio creates an Asset, a Sound, and a playable Event as a single undoable edit. / 在工作单元下选择「新增素材」，选定 SoundBank 并交付混音。Studio 在一次可撤销的编辑中创建素材、Sound 和可播放的 Event。
+
+### Packaging / 打包
+
+- Update the build-only tar and cross-spawn pins to address dependency advisories before producing installers. / 更新仅用于构建的 tar 和 cross-spawn 锁定版本，处理打包依赖安全公告。
+
+### Verification / 验证
+
+- The packaged macOS app loaded an original Studio WAV, drew its waveform, played non-silent audio, and rendered an edited replacement. Studio Undo restored the original source. / macOS 打包版实测加载 Studio 原始 WAV、绘制波形、试听有声信号并渲染替换音频。Studio 撤销可恢复原音频。
+
 ## [1.0.17] - 2026-11-29
 
 ### Fixed / 修复
@@ -357,7 +373,8 @@ This historical prerelease is available as a source tag. The public release list
 - The Windows release gate starts the frozen backend with a clean `PATH` and no system FFmpeg, then requires the complete format matrix, exact waveforms, CLAP, Chroma, hybrid search, `win-unpacked`, and NSIS installer integrity checks to pass before publishing. / Windows 发布门禁会在干净 `PATH`、无系统 FFmpeg 下启动冻结后端，并要求全格式矩阵、精确波形、CLAP、Chroma、混合搜索、`win-unpacked` 与 NSIS 安装包完整性检查全部通过后才允许发布。
 - CI builds Windows x64 and macOS arm64 only on native runners and blocks release creation if any functional smoke test, model check, metadata check, package check, or installer check fails. / CI 仅在原生 runner 构建 Windows x64 与 macOS arm64，并在任一功能冒烟、模型、元数据、应用包或安装包检查失败时阻止创建 Release。
 
-[Unreleased]: https://github.com/Huckrick/SoundBot/compare/v1.0.17...HEAD
+[Unreleased]: https://github.com/Huckrick/SoundBot/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/Huckrick/SoundBot/compare/v1.0.17...v1.1.0
 [1.0.17]: https://github.com/Huckrick/SoundBot/compare/v1.0.16...v1.0.17
 [1.0.16]: https://github.com/Huckrick/SoundBot/compare/v1.0.15...v1.0.16
 [1.0.15]: https://github.com/Huckrick/SoundBot/compare/v1.0.14...v1.0.15

@@ -56,6 +56,14 @@ class ReleaseMetadataTests(unittest.TestCase):
             self.assertEqual(version, "0.2.0")
             self.assertIn("Added a gate. / 新增发布门禁。", section)
 
+    def test_accepts_an_english_only_main_readme(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.make_tree(root)
+            (root / "README.md").write_bytes((root / "README.en.md").read_bytes())
+            version, _ = release_metadata.validate_release_metadata(root, tag="v0.2.0")
+            self.assertEqual(version, "0.2.0")
+
     def test_rejects_version_drift(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -1,12 +1,12 @@
 # SoundBot
 
-[日本語](README.ja.md) · [简体中文](README.md#简体中文) · [English](README.md#english)
+[日本語](README.ja.md) · [简体中文](README.md#简体中文) · [English](README.md)
 
 Huckrick’s free, open-source sound library manager for game audio, with offline keyword search, waveform editing, Wwise writeback, and WAV export.
 
-The current source version is **v1.0.17 (stable)**. The latest stable release lists the published Windows and macOS installers and their SHA-256 checksums. [Download the latest stable release](https://github.com/Huckrick/SoundBot/releases/latest) · [Historical releases](docs/release-history.md)
+The current source version is **v1.1.0 (stable)**. The latest stable release lists the published Windows and macOS installers and their SHA-256 checksums. [Download the latest stable release](https://github.com/Huckrick/SoundBot/releases/latest) · [Historical releases](docs/release-history.md)
 
-SoundBot is a local sound library, waveform editor, and middleware workspace for macOS Apple Silicon and Windows x64. The main README covers installation, workflow, permissions, and troubleshooting in English. [English user guide](README.md#english) · [Changelog](CHANGELOG.md)
+SoundBot is a local sound library, waveform editor, and middleware workspace for macOS Apple Silicon and Windows x64. The main README covers installation, workflow, permissions, and troubleshooting in English. [English user guide](README.md) · [Changelog](CHANGELOG.md)
 
 The interface supports Simplified Chinese, Traditional Chinese, Japanese, English, Brazilian Portuguese, and Spanish. Change the language in **Settings → General → Language**. [Interface language details](README.md#interface-languages)
 
@@ -17,6 +17,10 @@ Import files or source folders in place. Look up audio by filename, description,
 Starting a query clears the preceding sidebar selection and searches the current library. Select a folder, tag, group, or favorites after entering the query to narrow it. Format, duration, and channel filters apply throughout. Searches run after typing pauses or immediately on Enter, and wait for IME composition to finish.
 
 In the waveform editor, drag **Drag to DAW** to deliver a whole sound or selection. Keep holding the mouse button if the WAV takes a moment to render. SoundBot remembers the media folder and asks whether to change it at startup. [Release history](CHANGELOG.md)
+
+## Audivren workspace
+
+Choose **Audivren** in the Middleware Workspace to connect automatically to Audivren Studio v0.2.0. Select an existing Asset to load its original waveform, or choose **Add asset** under a WorkUnit. Audition and edit the mix before delivering it. Studio makes each delivery a single undoable edit. [Audivren workflow](README.md#edit-and-deliver-to-audivren)
 
 ## Wwise workspace
 

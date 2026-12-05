@@ -2,7 +2,7 @@
 
 <h1 align="center">SoundBot</h1>
 
-<p align="center"><strong>日本語</strong> · <a href="README.md#简体中文">简体中文</a> · <a href="README.md#english">English</a> · <a href="https://github.com/Huckrick/SoundBot/releases/latest">最新安定版をダウンロード</a></p>
+<p align="center"><strong>日本語</strong> · <a href="README.md">English</a> · <a href="https://github.com/Huckrick/SoundBot/releases/latest">最新安定版をダウンロード</a></p>
 
 SoundBot は、ゲームオーディオ制作向けの無料のオープンソースアプリです。ローカルの効果音を探して試聴し、波形を編集して、DAW やミドルウェアに渡すところまでを一つの画面で進められます。
 

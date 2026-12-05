@@ -92,6 +92,18 @@ class VersionBumpTests(unittest.TestCase):
             self.assertEqual(self.snapshot(root), before)
             self.assertIn("[DRY RUN]", output.getvalue())
 
+    def test_updates_an_english_only_main_readme(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.make_tree(root)
+            (root / "README.md").write_bytes((root / "README.en.md").read_bytes())
+            plan = bump_version.build_version_bump_plan(root, "1.1.0")
+            bump_version.apply_version_bump(plan)
+            self.assertIn(
+                "The current source version is **v1.1.0 (stable)**.",
+                (root / "README.md").read_text(encoding="utf-8"),
+            )
+
     def test_write_synchronizes_all_version_sources_and_changelog(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

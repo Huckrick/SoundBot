@@ -271,7 +271,7 @@ def build_version_bump_plan(
         "package": root / "package.json",
         "lock": root / "package-lock.json",
         "backend": root / "backend" / "config.py",
-        "readme_zh": root / "README.md",
+        "readme_main": root / "README.md",
         "readme_en": root / "README.en.md",
         "release_template": root / ".github" / "RELEASE_TEMPLATE.md",
         "changelog": root / "CHANGELOG.md",
@@ -300,10 +300,13 @@ def build_version_bump_plan(
     package["version"] = new_version
     lock["version"] = new_version
     lock_packages[""]["version"] = new_version
-    main_readme = _replace_readme_version(
-        originals["readme_zh"], old_version=old_version, new_version=new_version, english=False
-    )
-    if EN_VERSION_LINE.search(main_readme):
+    main_readme = originals["readme_main"]
+    has_chinese_declaration = bool(ZH_VERSION_LINE.search(main_readme))
+    if has_chinese_declaration:
+        main_readme = _replace_readme_version(
+            main_readme, old_version=old_version, new_version=new_version, english=False
+        )
+    if EN_VERSION_LINE.search(main_readme) or not has_chinese_declaration:
         main_readme = _replace_readme_version(
             main_readme, old_version=old_version, new_version=new_version, english=True
         )
@@ -311,7 +314,7 @@ def build_version_bump_plan(
         "package": _json_text(package, trailing_newline=originals["package"].endswith("\n")),
         "lock": _json_text(lock, trailing_newline=originals["lock"].endswith("\n")),
         "backend": _replace_backend_version(originals["backend"], old_version, new_version),
-        "readme_zh": main_readme,
+        "readme_main": main_readme,
         "readme_en": _replace_readme_version(
             originals["readme_en"],
             old_version=old_version,
@@ -333,7 +336,7 @@ def build_version_bump_plan(
     files = tuple(
         PlannedFile(paths[name], originals[name], updates[name])
         for name in (
-            "package", "lock", "backend", "readme_zh", "readme_en",
+            "package", "lock", "backend", "readme_main", "readme_en",
             "release_template", "changelog",
         )
     )

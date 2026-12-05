@@ -172,12 +172,13 @@ def validate_release_metadata(
     expected_prerelease = "-" in version or version == "0.2.0"
     for readme_name in ("README.md", "README.en.md"):
         readme = (root / readme_name).read_text(encoding="utf-8")
-        declared, prerelease = _readme_declared_version(
-            readme, english=readme_name == "README.en.md"
+        english = readme_name == "README.en.md" or bool(
+            re.search(r"^The current source version is ", readme, re.MULTILINE)
         )
+        declared, prerelease = _readme_declared_version(readme, english=english)
         if readme_name == "README.md" and "## English" in readme:
-            if _readme_declared_version(readme, english=True) != (version, expected_prerelease):
-                raise ReleaseMetadataError("README.md English version or release channel is out of sync")
+            if _readme_declared_version(readme, english=False) != (version, expected_prerelease):
+                raise ReleaseMetadataError("README.md Chinese version or release channel is out of sync")
         if declared != version:
             raise ReleaseMetadataError(
                 f"{readme_name} current version is {declared}, expected {version}"
