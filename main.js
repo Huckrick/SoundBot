@@ -1644,7 +1644,6 @@ function setupIpcHandlers() {
     const handlers = {
       prepare: () => ['/delivery', { ...data, directory: dawDirectory }],
       cleanup: () => ['/cleanup', { paths: Array.isArray(data.paths) ? data.paths : [] }],
-      'aapi-discover': () => ['/middleware/audivren/discover', {}],
       disconnect: () => ['/middleware/disconnect', {}],
       select: () => [`/middleware/sources/${encodeURIComponent(data.id)}/select`, {}],
       writeback: () => ['/middleware/deliver', data],
@@ -1709,7 +1708,7 @@ function setupIpcHandlers() {
         const host = data.host;
         let selection;
         if (host === 'audivren') {
-          selection = { url: data.url, access_token: data.accessToken, pairing_code: data.pairingCode };
+          selection = { url: data.url, access_token: data.accessToken };
         } else if (host === 'wwise') {
           selection = { url: data.url };
         } else {

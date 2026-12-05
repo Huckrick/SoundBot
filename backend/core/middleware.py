@@ -140,15 +140,22 @@ def _load_folder(host: Host, project_path: str, source_directory: str) -> Folder
     return session
 
 
-async def connect(host: Host, *, url: str = "", project_path: str = "", source_directory: str = "", access_token: str = "", pairing_code: str = "") -> dict:
+async def connect(host: Host, *, url: str = "", project_path: str = "", source_directory: str = "", access_token: str = "") -> dict:
     global _host, _project, _selected, _audivren, _audivren_target
     async with _LOCK:
         if host == "audivren":
-            if pairing_code:
-                url, access_token = await audivren.pair(pairing_code)
-            elif _audivren and not access_token and (not url or url.rstrip("/") == _audivren.endpoint):
-                url, access_token = _audivren.endpoint, _audivren.token
-            connected, result = await audivren.connect(url, access_token)
+            if access_token:
+                connected, result = await audivren.connect(url, access_token)
+            elif _audivren:
+                try:
+                    connected, result = await audivren.connect(_audivren.endpoint, _audivren.token)
+                except ValueError as error:
+                    if str(error) in {"SESSION_REVOKED", "AAPI_CONNECTION_FAILED"}:
+                        _audivren = _audivren_target = None
+                        raise ValueError("SESSION_REVOKED") from error
+                    raise
+            else:
+                connected, result = await audivren.connect_local()
             await wwise.disconnect()
             _host, _project, _selected = host, None, None
             _audivren, _audivren_target = connected, None

@@ -831,11 +831,6 @@ dialog::backdrop{background:var(--overlay)} dialog.modal{color:var(--tx1);margin
           <div class="sec-label" id="middlewareTreeTitle">工程浏览器</div>
           <select class="host-select" id="middlewareHost" aria-label="音频中间件"><option value="wwise">Wwise</option><option value="audivren">Audivren</option><option value="fmod">FMOD Studio</option><option value="cri">CRI Atom Craft</option></select>
           <div id="aapiConnection" class="hidden">
-            <div class="wwise-filter">
-              <input id="aapiPairCode" type="password" aria-label="SoundBot 配对码" placeholder="SoundBot 配对码" autocomplete="off" maxlength="24">
-            </div>
-            <button type="button" class="ghost-btn connect-button" id="btnDiscoverAapi">查找 Studio</button>
-            <div class="conn-line" id="aapiDiscoveryStatus" role="status"></div>
             <details id="aapiManualConnection">
               <summary>使用地址和令牌</summary>
               <div class="wwise-filter"><input id="aapiUrl" type="text" aria-label="本机 AAPI 地址" placeholder="本机 AAPI 地址" autocomplete="off"></div>

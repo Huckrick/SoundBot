@@ -131,7 +131,6 @@ class MiddlewareConnection(BaseModel):
     project_path: str = Field(default="", max_length=32768)
     source_directory: str = Field(default="", max_length=32768)
     access_token: str = Field(default="", max_length=64)
-    pairing_code: str = Field(default="", max_length=24)
 
 
 class CleanupRequest(BaseModel):
@@ -465,19 +464,12 @@ def cleanup(request: CleanupRequest, x_soundbot_ipc: str | None = Header(None)):
     return delivery.cleanup(execute=True, paths=set(request.paths))
 
 
-@router.post("/middleware/audivren/discover")
-async def audivren_discover(x_soundbot_ipc: str | None = Header(None)):
-    _trusted(x_soundbot_ipc)
-    return {"endpoints": await middleware.audivren.discover()}
-
-
 @router.post("/middleware/connect")
 async def middleware_connect(request: MiddlewareConnection, x_soundbot_ipc: str | None = Header(None)):
     _trusted(x_soundbot_ipc)
     try:
         return await middleware.connect(request.host, url=request.url, project_path=request.project_path,
-                                        source_directory=request.source_directory, access_token=request.access_token,
-                                        pairing_code=request.pairing_code)
+                                        source_directory=request.source_directory, access_token=request.access_token)
     except (OSError, ValueError) as exc:
         raise HTTPException(422, str(exc)) from exc
 

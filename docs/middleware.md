@@ -70,10 +70,10 @@ Both paths deliver a new WAV into the selected folder. Manage events, Cues, and 
 
 ## Audivren Studio (AAPI v1)
 
-In Audivren Studio, open **Settings → Automation & AAPI**, select **Allow edits and builds**, and generate a **SoundBot pairing code**. In SoundBot's **Middleware Workspace**, choose **Audivren**, paste the code, and connect. The code is single-use and valid for two minutes. SoundBot looks on Studio’s three preset ports. The code also works when Studio has selected another port. Check the project name shown after connecting. The URL and token option accepts existing script-style grants.
+In SoundBot's **Middleware Workspace**, choose **Audivren**. SoundBot connects automatically to Audivren Studio running under the same desktop account, including when Studio uses a fallback port. Check the project name after connecting. Studio lists SoundBot under **Settings → Automation & AAPI → Connection requests**. If Studio has restricted automatic access to read-only, enable automatic edits there to deliver audio.
 
 Choose a WorkUnit to add a new asset or select an existing Asset to replace its source. Add library clips, waveform selections, or a mix to the timeline. For a new asset, enter a name and pick a SoundBank. **Deliver to Audivren** renders a PCM WAV and applies one edit in the open Studio. Listen, Undo, or save in Studio. A replacement preserves the old audio, object identity and references.
 
 ### 中文
 
-在 Audivren Studio 的「设置 → 自动化与 AAPI」勾选「允许修改和构建」，再生成 SoundBot 配对码。在 SoundBot「中间件工作台」选择 Audivren，粘贴配对码，连接后核对工程名。配对码两分钟内仅可用一次，Studio 使用备用端口时也可配对。选择工作单元新增素材，或选择已有 Asset 替换音源。将库内素材、波形选区或混音放到时间线。新增时填写名称并选定 SoundBank。点「交付到 Audivren」可渲染 WAV，并将结果作为一次可撤销编辑发送到 Studio，在 Studio 试听或保存。
+在 SoundBot「中间件工作台」选择 Audivren。SoundBot 会自动连接同一账户下运行的 Studio，连接后核对工程名。Studio 的「设置 → 自动化与 AAPI → 接入请求」会显示 SoundBot 的权限。选择工作单元新增素材，或选择已有 Asset 替换音源。将库内素材、波形选区或混音放到时间线。新增时填写名称并选定 SoundBank。点「交付到 Audivren」可渲染 WAV，并将结果作为一次可撤销编辑发送到 Studio，在 Studio 试听或保存。

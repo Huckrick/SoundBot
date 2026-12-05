@@ -29,8 +29,7 @@
     let dockRowsDirty = false;
     let dirty = false;
     let busy = false;
-    let aapiDiscovery;
-    let discoveringAapi = false;
+    let aapiAutoConnect = true;
     let grid = 0.25;
     let snap = true;
     let autoCrossfade = true;
@@ -317,9 +316,6 @@
         $('waapiSettings').classList.toggle('hidden', local);
         const aapi = host === 'audivren';
         $('aapiConnection').classList.toggle('hidden', !aapi || !!connection);
-        $('btnDiscoverAapi').disabled = busy || discoveringAapi;
-        $('aapiDiscoveryStatus').textContent = aapiDiscovery === undefined ? ''
-            : aapiDiscovery > 0 ? t('已发现 Studio，请输入配对码。') : t('未在预设端口发现 Studio，仍可用配对码连接。');
         $('aapiDelivery').classList.toggle('hidden', !aapi || target?.delivery !== 'audivren_new');
         $('btnChooseHostProject').classList.toggle('hidden', !local || aapi);
         $('btnChooseHostProject').disabled = busy;
@@ -329,10 +325,10 @@
         $('btnConnectInline').textContent = connection ? t('刷新工程') : open;
         $('btnWwiseConnect').textContent = connection ? t(local && !aapi ? '关闭工程' : '断开连接') : open;
         $('wwiseConnText').textContent = connection ? `${t(local ? '工程已打开' : '已连接')} · ${connection.project.name}`
-            : t(local ? '未打开工程' : 'WAAPI 未连接');
+            : t(aapi && aapiAutoConnect ? '等待 Audivren Studio…' : local ? '未打开工程' : 'WAAPI 未连接');
         $('wwiseConnDot').classList.toggle('off', !connection);
         $('inspWaapiState').textContent = connection ? name : t('未连接');
-        $('middlewareSetupHint').textContent = t(aapi ? '在 Studio 的「自动化与 AAPI」中生成 SoundBot 配对码，然后粘贴到工作台。' : local
+        $('middlewareSetupHint').textContent = t(aapi ? 'SoundBot 会自动连接同一账户下运行的 Studio。可在 Studio 的「自动化与 AAPI」中查看接入请求。' : local
             ? '选择工程文件及宿主设置中实际使用的素材目录。'
             : '在 Wwise 中开启本机 WAAPI，并打开要编辑的工程。');
         $('btnExportWwise').textContent = t(aapi ? '交付到 Audivren' : local ? '渲染新 WAV' : '渲染并导回 Wwise');
@@ -347,22 +343,14 @@
         $('btnRevealMiddlewareFile').classList.toggle('hidden', !deliveredFile);
     }
 
-    async function discoverAapi() {
-        if (discoveringAapi || busy || host !== 'audivren') return;
-        discoveringAapi = true;
-        renderHostLabels();
-        try {
-            const { endpoints } = await desktop.desktopMedia('aapi-discover');
-            if (host !== 'audivren' || connection) return;
-            aapiDiscovery = endpoints.length;
-            if (endpoints.length === 1 && !$('aapiToken').value && !$('aapiUrl').value) $('aapiUrl').value = endpoints[0];
-        } finally {
-            discoveringAapi = false;
-            renderHostLabels();
+    function connectAapiWhenAvailable() {
+        if (host === 'audivren' && state.workspace === 'wwise' && aapiAutoConnect
+            && !connection && !busy && !dirty && !$('aapiManualConnection').open) {
+            attempt(() => connect(false, true));
         }
     }
 
-    async function connect(pick = false) {
+    async function connect(pick = false, automatic = false) {
         if (busy || (dirty && !await confirm(t('重新打开工程会丢弃当前中间件会话。继续？')))) return;
         busy = true;
         dirtyState(dirty);
@@ -370,21 +358,23 @@
         $('wwiseConnText').textContent = t(host === 'wwise' ? '正在连接 WAAPI…' : '正在打开工程…');
         try {
             const settings = host === 'audivren'
-                ? { url: $('aapiUrl').value.trim(), accessToken: $('aapiToken').value.trim(),
-                    pairingCode: $('aapiPairCode').value.trim() }
+                ? { url: $('aapiUrl').value.trim(), accessToken: $('aapiToken').value.trim() }
                 : { url: $('waapiUrl').value.trim() };
             let result;
             try {
                 result = await desktop.desktopMedia('connect', { host, pick, ...settings });
             } catch (error) {
                 const messages = {
-                    AAPI_PAIRING_INVALID: '配对码有误，请核对后重试。',
-                    AAPI_PAIRING_INACTIVE: '配对码已失效，请在 Studio 生成新的配对码。',
+                    AAPI_STUDIO_UNAVAILABLE: '无法连接 Studio，请确认它已打开且 AAPI 已开启。',
+                    AAPI_ACCESS_REVOKED: 'Studio 已撤销 SoundBot 的接入权限。',
                     AAPI_CONNECTION_FAILED: '无法连接 Studio，请确认它已打开且 AAPI 已开启。',
-                    SESSION_REVOKED: 'Studio 授权已失效，请重新配对。',
+                    SESSION_REVOKED: 'Studio 工程会话已结束，请重新连接。',
                 };
                 const code = Object.hasOwn(messages, error?.code) ? error.code : error?.message;
-                if (host !== 'audivren' || !Object.hasOwn(messages, code)) throw error;
+                if (host !== 'audivren') throw error;
+                if (automatic && code === 'AAPI_STUDIO_UNAVAILABLE') return;
+                if (automatic || code === 'AAPI_ACCESS_REVOKED') aapiAutoConnect = false;
+                if (!Object.hasOwn(messages, code)) throw error;
                 if (code === 'SESSION_REVOKED') {
                     connection = null;
                     emptySession();
@@ -398,7 +388,6 @@
             if (host === 'audivren') {
                 $('aapiUrl').value = result.endpoint;
                 $('aapiToken').value = '';
-                $('aapiPairCode').value = '';
             }
             if (host === 'wwise') localStorage.setItem('soundbot-waapi', $('waapiUrl').value.trim());
             deliveredFile = null;
@@ -424,14 +413,13 @@
             if (connection) await desktop.desktopMedia('disconnect');
             if (host === 'audivren') {
                 $('aapiToken').value = '';
-                $('aapiPairCode').value = '';
                 $('aapiUrl').value = '';
-                aapiDiscovery = undefined;
             }
             connection = null;
             expanded.clear();
             if (nextHost === host) pendingClip = null;
             deliveredFile = null;
+            aapiAutoConnect = nextHost !== host;
             host = nextHost;
             $('wwiseFilter').value = '';
             if (state.workspace === 'wwise') $('searchInput').value = '';
@@ -443,7 +431,7 @@
             renderHostLabels();
             dirtyState(dirty);
         }
-        if (host === 'audivren') await discoverAapi();
+        connectAapiWhenAvailable();
     }
 
     async function choose(item, force = false) {
@@ -1582,11 +1570,7 @@
         renderHostLabels();
         renderLog();
         window.addEventListener('soundbot-language', renderHostLabels);
-        on('btnDiscoverAapi', discoverAapi);
-        $('aapiPairCode').onkeydown = event => {
-            if (event.key === 'Enter') attempt(() => connect());
-        };
-        if (host === 'audivren') attempt(discoverAapi);
+        setInterval(connectAapiWhenAvailable, 1800);
         on('btnConnectInline', () => connect());
         on('btnWwiseConnect', () => connection ? disconnect() : connect());
         on('btnChooseHostProject', () => connect(true));

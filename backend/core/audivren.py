@@ -4,7 +4,10 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+import os
 import re
+import stat
+import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,8 +20,11 @@ from core.editing import write_wave
 
 _UPLOAD_LIMIT = 64 * 1024 * 1024
 _MAX_RESULTS = 20_000
-_PORTS = (53871, 53873, 53879)
-_PAIR_CODE = re.compile(r"([0-9]{4,5})-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}")
+_LOCAL_CLIENT_ID = uuid4().hex
+_BUNDLE_ID = "com.astresonic.audivren.studio"
+_SESSION_ID = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")
+_ENDPOINT = re.compile(r"http://127\.0\.0\.1:[0-9]{1,5}/aapi/v1/?")
+_TOKEN = re.compile(r"[0-9a-f]{64}")
 
 
 @dataclass
@@ -91,53 +97,82 @@ def _read(response):
     return payload
 
 
-def _endpoint(port: int) -> str:
-    return f"http://127.0.0.1:{port}/aapi/v1"
+def _registry() -> Path:
+    override = os.environ.get("AUDIVREN_AAPI_REGISTRY")
+    if override:
+        return Path(override)
+    if sys.platform == "darwin":
+        root = Path.home() / "Library" / "Application Support"
+    elif os.name == "nt":
+        root = Path(os.environ["LOCALAPPDATA"])
+    else:
+        root = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
+    return root / _BUNDLE_ID / "aapi"
 
 
-async def discover() -> list[str]:
-    async def probe(client, port):
-        url = _endpoint(port)
-        try:
-            async with client.stream("POST", f"{url}/hello") as response:
-                if not response.is_success:
-                    return None
-                body = bytearray()
-                async for chunk in response.aiter_raw(chunk_size=256):
-                    body.extend(chunk)
-                    if len(body) > 256:
-                        return None
-                if json.loads(body) == {"service": "audivren-aapi", "version": 1}:
-                    return url
-        except (httpx.HTTPError, ValueError):
-            return None
-
-    async with httpx.AsyncClient(follow_redirects=False, trust_env=False, timeout=0.6) as client:
-        endpoints = await asyncio.gather(*(probe(client, port) for port in _PORTS))
-    return [endpoint for endpoint in endpoints if endpoint is not None]
-
-
-async def pair(code: str) -> tuple[str, str]:
-    code = code.strip().upper()
-    match = _PAIR_CODE.fullmatch(code)
-    if not match or not 1024 <= int(match[1]) <= 65535:
-        raise ValueError("AAPI_PAIRING_INVALID")
-    endpoint = _endpoint(int(match[1]))
+def _instances():
     try:
-        async with httpx.AsyncClient(follow_redirects=False, trust_env=False, timeout=4) as client:
-            grant = _read(await client.post(f"{endpoint}/pair", json={"code": code}))
-    except httpx.HTTPError as error:
-        raise ValueError("AAPI_CONNECTION_FAILED") from error
-    token = grant.get("token")
-    if not isinstance(token, str) or not re.fullmatch(r"[0-9a-f]{64}", token):
-        raise ValueError("AAPI_INVALID_RESPONSE")
-    return endpoint, token
+        registry = _registry()
+        directory = registry.lstat()
+        if not stat.S_ISDIR(directory.st_mode):
+            return []
+        if os.name == "posix" and (directory.st_uid != os.getuid() or directory.st_mode & 0o077):
+            return []
+        entries = []
+        for path in registry.iterdir():
+            if path.suffix != ".json" or not _SESSION_ID.fullmatch(path.stem):
+                continue
+            try:
+                metadata = path.lstat()
+                if not stat.S_ISREG(metadata.st_mode) or metadata.st_size > 1024:
+                    continue
+                if os.name == "posix" and (metadata.st_uid != os.getuid() or metadata.st_mode & 0o077):
+                    continue
+                entries.append((metadata.st_mtime_ns, path))
+            except OSError:
+                continue
+        return [path for _, path in sorted(entries, reverse=True)[:32]]
+    except (OSError, KeyError):
+        return []
+
+
+async def connect_local() -> tuple[Connection, dict]:
+    async with httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=2) as client:
+        for path in await asyncio.to_thread(_instances):
+            try:
+                with path.open("rb") as file:
+                    entry = json.loads(file.read(1025))
+                endpoint = entry["endpoint"]
+                credential = entry["registrationToken"]
+                session = entry["sessionId"]
+                if entry["version"] != 1 or session != path.stem or not _valid_endpoint(endpoint) or not _TOKEN.fullmatch(credential):
+                    continue
+                response = await client.post(endpoint.rstrip("/") + "/connect",
+                    headers={"Authorization": f"Bearer {credential}"},
+                    json={"sessionId": session, "clientId": _LOCAL_CLIENT_ID, "label": "SoundBot", "write": True})
+            except (OSError, ValueError, TypeError, KeyError, httpx.RequestError):
+                continue
+            if response.status_code == 401 or response.status_code == 404:
+                continue
+            grant = _read(response)
+            connection, public = await connect(endpoint, grant.get("token"))
+            if connection.project["sessionId"] != session:
+                raise ValueError("SESSION_REVOKED")
+            return connection, public
+    raise ValueError("AAPI_STUDIO_UNAVAILABLE")
+
+
+def _valid_endpoint(url: str) -> bool:
+    if not _ENDPOINT.fullmatch(url):
+        return False
+    try:
+        return 1024 <= (urlsplit(url).port or 0) <= 65535
+    except ValueError:
+        return False
 
 
 async def connect(url: str, token: str) -> tuple[Connection, dict]:
-    if not re.fullmatch(r"http://127\.0\.0\.1:[0-9]{1,5}/aapi/v1/?", url) or not re.fullmatch(r"[0-9a-f]{64}", token):
-        raise ValueError("AAPI_INVALID_CONNECTION")
-    if not 1024 <= (urlsplit(url).port or 0) <= 65535:
+    if not _valid_endpoint(url) or not isinstance(token, str) or not _TOKEN.fullmatch(token):
         raise ValueError("AAPI_INVALID_CONNECTION")
     connection = Connection(url.rstrip("/"), token, {}, {}, [])
     try:
