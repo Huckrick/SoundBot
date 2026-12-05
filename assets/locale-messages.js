@@ -5,6 +5,10 @@
     if (typeof module === 'object' && module.exports) module.exports = rows;
     else globalThis.SoundBotLocaleMessages = rows;
 })([
+    ["Audivren 的源音频无法读取。", "The Audivren source audio could not be read.", "無法讀取 Audivren 的來源音訊。", "Audivren のソースオーディオを読み込めません。", "Não foi possível ler o áudio de origem do Audivren.", "No se ha podido leer el audio de origen de Audivren."],
+    ["Audivren 中的源音频已更改，请刷新工程后重新选择。", "The source audio changed in Audivren. Refresh the project and select it again.", "Audivren 中的來源音訊已變更，請重新整理專案後再次選取。", "Audivren のソースオーディオが変更されました。プロジェクトを更新して選び直してください。", "O áudio de origem foi alterado no Audivren. Atualize o projeto e selecione-o novamente.", "El audio de origen ha cambiado en Audivren. Actualiza el proyecto y vuelve a seleccionarlo."],
+    ["源音频内容与 Audivren 工程记录不一致。", "The source audio does not match the Audivren project record.", "來源音訊內容與 Audivren 專案記錄不符。", "ソースオーディオが Audivren のプロジェクト記録と一致しません。", "O áudio de origem não corresponde ao registro do projeto no Audivren.", "El audio de origen no coincide con el registro del proyecto de Audivren."],
+    ["请使用支持源音频读取的 Audivren Studio 版本。", "Use a version of Audivren Studio that supports reading source audio.", "請使用支援讀取來源音訊的 Audivren Studio 版本。", "ソースオーディオの読み込みに対応した Audivren Studio を使用してください。", "Use uma versão do Audivren Studio que ofereça leitura de áudio de origem.", "Usa una versión de Audivren Studio que admita la lectura del audio de origen."],
     ["本机 AAPI 地址", "Local AAPI URL", "本機 AAPI 網址", "ローカル AAPI の URL", "URL local da AAPI", "URL local de AAPI"],
     ["AAPI 访问令牌", "AAPI access token", "AAPI 存取權杖", "AAPI アクセストークン", "Token de acesso da AAPI", "Token de acceso de AAPI"],
     ["连接 Audivren", "Connect to Audivren", "連線 Audivren", "Audivren に接続", "Conectar ao Audivren", "Conectar a Audivren"],
@@ -18,6 +22,7 @@
     ["导入新素材或替换现有源", "Import a new asset or replace an existing source", "匯入新素材或取代現有來源", "素材を取り込むか既存のソースを置き換えます", "Importe um novo recurso ou substitua a fonte existente", "Importa un recurso nuevo o sustituye una fuente existente"],
     ["在 Studio 撤销或保存交付", "Undo or save the delivery in Studio", "在 Studio 復原或儲存交付", "Studio で転送を取り消すか保存します", "Desfaça ou salve o envio no Studio", "Deshaz o guarda el envío en Studio"],
     ["选中工作单元以新增素材，或选中已有素材以替换音源。", "Choose a WorkUnit to add an asset, or select an asset to replace its source.", "選取工作單元以新增素材，或選取已有素材以取代音源。", "WorkUnit を選んで素材を追加するか、既存の素材を選んでソースを置き換えます。", "Escolha uma WorkUnit para adicionar um recurso ou selecione um recurso para substituir a fonte.", "Elige una WorkUnit para añadir un recurso o selecciona un recurso para sustituir su fuente."],
+    ["新增素材", "Add asset", "新增素材", "素材を追加", "Adicionar recurso", "Añadir recurso"],
     ["新素材名称", "New asset name", "新素材名稱", "新しい素材の名前", "Nome do novo recurso", "Nombre del recurso nuevo"],
     ["目标 SoundBank", "Destination SoundBank", "目標 SoundBank", "転送先の SoundBank", "SoundBank de destino", "SoundBank de destino"],
     ["选择 SoundBank", "Choose a SoundBank", "選擇 SoundBank", "SoundBank を選択", "Escolha um SoundBank", "Elige un SoundBank"],

@@ -53,6 +53,11 @@
         WINDOW_UNAVAILABLE: '窗口不可用',
         BACKEND_NOT_READY: '后端未就绪',
         REQUEST_FAILED: '请求失败',
+        SOURCE_UNAVAILABLE: 'Audivren 的源音频无法读取。',
+        SOURCE_CHANGED: 'Audivren 中的源音频已更改，请刷新工程后重新选择。',
+        SOURCE_HASH_MISMATCH: '源音频内容与 Audivren 工程记录不一致。',
+        AAPI_SOURCE_UNSUPPORTED: '请使用支持源音频读取的 Audivren Studio 版本。',
+        SESSION_REVOKED: 'Studio 工程会话已结束，请重新连接。',
         project_not_found: '音效库不存在',
         file_not_found: '素材不存在',
         invalid_relocation: '请选择素材或来源目录的新位置',
@@ -64,7 +69,8 @@
         const message = error?.message ?? error;
         if (locale.has(message)) return t(message);
         if (typeof message === 'string' && /^WAAPI 查询失败 \([^)]*\)$/.test(message)) return t('WAAPI 查询失败');
-        const key = Object.hasOwn(errorCodes, error?.code) ? errorCodes[error.code] : null;
+        const code = Object.hasOwn(errorCodes, error?.code) ? error.code : message;
+        const key = Object.hasOwn(errorCodes, code) ? errorCodes[code] : null;
         return t(key || '操作未完成。请重试或打开日志。');
     }
 

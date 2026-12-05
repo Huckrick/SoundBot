@@ -10,15 +10,18 @@ import stat
 import sys
 import tempfile
 from dataclasses import dataclass
+from hashlib import sha256
 from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import uuid4
 
 import httpx
 
+from core.audio_service import get_audio_service
 from core.editing import write_wave
 
 _UPLOAD_LIMIT = 64 * 1024 * 1024
+_SOURCE_LIMIT = 256 * 1024 * 1024
 _MAX_RESULTS = 20_000
 _LOCAL_CLIENT_ID = uuid4().hex
 _BUNDLE_ID = "com.astresonic.audivren.studio"
@@ -34,6 +37,7 @@ class Connection:
     project: dict
     targets: dict[str, dict]
     banks: list[dict]
+    can_read_source: bool = False
 
     @property
     def public(self) -> dict:
@@ -180,6 +184,7 @@ async def connect(url: str, token: str) -> tuple[Connection, dict]:
             info = await connection._call(client, "api.discover", {})
             if info.get("version") != 1:
                 raise ValueError("AAPI_VERSION_UNSUPPORTED")
+            connection.can_read_source = info.get("mediaRead") == "/aapi/v1/media/read"
             project = await connection._call(client, "project.get", {})
             connection.project = project
             units = await connection.objects(client, "workUnits", project["revision"])
@@ -209,6 +214,64 @@ async def connect(url: str, token: str) -> tuple[Connection, dict]:
         "host": "audivren", "project": connection.public, "sources": list(connection.targets.values()),
         "banks": connection.banks, "write": info["write"], "endpoint": connection.endpoint,
     }
+
+
+@dataclass(frozen=True)
+class SourceSelection:
+    target: Path
+    rate: int
+    channels: int
+    duration: float
+    staging: tempfile.TemporaryDirectory
+
+    def check(self) -> None:
+        if not self.target.is_file():
+            raise ValueError("SOURCE_UNAVAILABLE")
+
+
+async def read_source(connection: Connection, target: dict) -> SourceSelection:
+    if not connection.can_read_source:
+        raise ValueError("AAPI_SOURCE_UNSUPPORTED")
+    staging = tempfile.TemporaryDirectory(prefix="soundbot-aapi-source-", ignore_cleanup_errors=True)
+    complete = False
+    try:
+        async with connection.client() as client:
+            async with client.stream("POST", connection.endpoint + "/media/read", json={
+                "assetId": target["assetId"], "expectedSourceHash": target["hash"],
+            }) as response:
+                if not response.is_success:
+                    await response.aread()
+                    _read(response)
+                extension = {"audio/wav": ".wav", "audio/flac": ".flac"}.get(response.headers.get("content-type"))
+                if not extension:
+                    raise ValueError("AAPI_INVALID_RESPONSE")
+                size = int(response.headers.get("content-length", "0"))
+                if not 0 < size <= _SOURCE_LIMIT:
+                    raise ValueError("SOURCE_UNAVAILABLE")
+                path = Path(staging.name) / f"source{extension}"
+                digest = sha256()
+                received = 0
+                with path.open("xb") as output:
+                    async for chunk in response.aiter_raw(chunk_size=1024 * 1024):
+                        received += len(chunk)
+                        if received > size:
+                            raise ValueError("AAPI_INVALID_RESPONSE")
+                        digest.update(chunk)
+                        output.write(chunk)
+                if received != size or digest.hexdigest() != target["hash"]:
+                    raise ValueError("SOURCE_HASH_MISMATCH")
+        info = await asyncio.to_thread(get_audio_service().probe, path)
+        if (info.sample_rate != target["rate"] or info.channels != target["channels"]
+                or not info.duration or not 0 < info.duration <= 86400):
+            raise ValueError("SOURCE_UNAVAILABLE")
+        selection = SourceSelection(path, info.sample_rate, info.channels, info.duration, staging)
+        complete = True
+        return selection
+    except httpx.HTTPError as error:
+        raise ValueError("AAPI_CONNECTION_FAILED") from error
+    finally:
+        if not complete:
+            staging.cleanup()
 
 
 async def deliver(connection, target, tracks, duration, name, bank_id):
@@ -257,5 +320,7 @@ async def deliver(connection, target, tracks, duration, name, bank_id):
                 result = await connection._call(client, "edit.apply", params)
     except (httpx.HTTPError, KeyError, TypeError) as error:
         raise ValueError("AAPI_CONNECTION_FAILED") from error
+    if not target["new"]:
+        target["hash"] = receipt["sourceHash"]
     return {"status": "audivren_delivered", "name": name or target["name"], "revision": result["revision"],
             "objects": result["results"]}

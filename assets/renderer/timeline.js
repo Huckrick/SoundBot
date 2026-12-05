@@ -181,8 +181,9 @@
                 node.setAttribute('aria-expanded', String(open));
             }
             node.append(arrow);
-            treeLabel(node, item?.name || label, item ? item.type || 'AudioFileSource' : metadata?.type,
-                item?.color || metadata?.color);
+            const addAsset = host === 'audivren' && item?.new;
+            treeLabel(node, addAsset ? t('新增素材') : item?.name || label,
+                addAsset ? 'WorkUnit' : item ? item.type || 'AudioFileSource' : metadata?.type, item?.color || metadata?.color);
             if (item) {
                 node.setAttribute('aria-selected', String(source?.id === item.id));
                 node.classList.toggle('sel', source?.id === item.id);
@@ -445,7 +446,7 @@
             const selected = await desktop.desktopMedia('select', { id: item.id });
             target = selected;
             source = item;
-            if (host === 'audivren') {
+            if (selected.delivery === 'audivren_new') {
                 const bankOptions = [new Option(t('选择 SoundBank'), '')];
                 for (const bank of connection.banks) bankOptions.push(new Option(bank.name, bank.id));
                 $('aapiBank').replaceChildren(...bankOptions);
@@ -468,6 +469,7 @@
                 duration: selected.duration, maxDuration: selected.duration, offset: 0, start: 0,
                 gain: 0, fade_in: 0, fade_out: 0 };
             tracks = [makeTrack({ label: '主源', clips: [mainClip] })];
+            if (pendingClip && selected.delivery === 'audivren_replace') tracks[0].mute = true;
             zoom = 1;
             zoomReference = timelineLength();
             autoCrossfade = true;
@@ -487,7 +489,12 @@
                 if (target?.token !== token) return;
                 mainClip.peaks = data.peaks;
                 render();
-            }).catch(() => {});
+            }).catch(error => {
+                if (target?.token === token && selected.delivery === 'audivren_replace') renderLog(() => describeError(error));
+            });
+        } catch (error) {
+            if (host === 'audivren') renderLog(() => describeError(error));
+            throw error;
         } finally {
             busy = false;
             renderHostLabels();
@@ -1442,7 +1449,7 @@
             renderHostLabels();
             dirtyState(dirty);
         }
-        if (replace) await choose(previous, true);
+        if (replace || expectedTarget.delivery === 'audivren_replace') await choose(previous, true);
     }
 
     function playhead(time) {

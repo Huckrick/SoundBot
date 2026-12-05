@@ -95,7 +95,7 @@ class FolderSelection:
 
 _host: Host | None = None
 _project: FolderProject | None = None
-_selected: tuple[str, FolderSelection] | None = None
+_selected: tuple[str, FolderSelection | audivren.SourceSelection] | None = None
 _audivren: audivren.Connection | None = None
 _audivren_target: tuple[str, dict] | None = None
 
@@ -204,9 +204,12 @@ async def select(source_id: str) -> dict:
             if target is None:
                 raise ValueError("OBJECT_NOT_FOUND")
             token = uuid4().hex
+            original = None if target["new"] else await audivren.read_source(_audivren, target)
             _audivren_target = token, target
+            _selected = (token, original) if original else None
             return {"token": token, "name": target["name"], "project": _audivren.public, "host": _host,
-                    "delivery": "audivren_new" if target["new"] else "audivren_replace", "duration": 0,
+                    "delivery": "audivren_replace" if original else "audivren_new",
+                    "duration": original.duration if original else 0,
                     "sample_rate": target.get("rate", 48000), "channels": target.get("channels", 2), "bits": 24}
         if _host == "wwise":
             return {**await wwise.select(source_id), "host": "wwise", "delivery": "replace"}
@@ -220,7 +223,7 @@ async def select(source_id: str) -> dict:
                 "channels": item.channels, "bits": item.bits}
 
 
-def selection(token: str) -> wwise.Selection | FolderSelection:
+def selection(token: str) -> wwise.Selection | FolderSelection | audivren.SourceSelection:
     if _host == "wwise":
         return wwise.selection(token)
     chosen = _selected
