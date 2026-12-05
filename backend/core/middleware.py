@@ -9,10 +9,10 @@ from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
-from core import delivery, wwise
+from core import audivren, delivery, wwise
 from core.audio_service import get_audio_service
 
-Host = Literal["wwise", "fmod", "cri"]
+Host = Literal["wwise", "fmod", "cri", "audivren"]
 _FOLDER_FORMATS = {
     "fmod": (".fspro", frozenset({".wav", ".aif", ".aiff", ".mp3", ".ogg", ".wma", ".flac"})),
     "cri": (".atmcproject", frozenset({".wav", ".aif", ".aiff"})),
@@ -96,6 +96,8 @@ class FolderSelection:
 _host: Host | None = None
 _project: FolderProject | None = None
 _selected: tuple[str, FolderSelection] | None = None
+_audivren: audivren.Connection | None = None
+_audivren_target: tuple[str, dict] | None = None
 
 
 def _load_folder(host: Host, project_path: str, source_directory: str) -> FolderProject:
@@ -138,9 +140,15 @@ def _load_folder(host: Host, project_path: str, source_directory: str) -> Folder
     return session
 
 
-async def connect(host: Host, *, url: str = "", project_path: str = "", source_directory: str = "") -> dict:
-    global _host, _project, _selected
+async def connect(host: Host, *, url: str = "", project_path: str = "", source_directory: str = "", access_token: str = "") -> dict:
+    global _host, _project, _selected, _audivren, _audivren_target
     async with _LOCK:
+        if host == "audivren":
+            connected, result = await audivren.connect(url, access_token)
+            await wwise.disconnect()
+            _host, _project, _selected = host, None, None
+            _audivren, _audivren_target = connected, None
+            return result
         if host == "wwise":
             result = await wwise.connect(url)
             _project = None
@@ -154,15 +162,16 @@ async def connect(host: Host, *, url: str = "", project_path: str = "", source_d
             }
             await wwise.disconnect()
             _project = project
+        _audivren = _audivren_target = None
         _host, _selected = host, None
         return result
 
 
 async def disconnect() -> None:
-    global _host, _project, _selected
+    global _host, _project, _selected, _audivren, _audivren_target
     async with _LOCK:
         await wwise.disconnect()
-        _host = _project = _selected = None
+        _host = _project = _selected = _audivren = _audivren_target = None
 
 
 def _open_selection(project: FolderProject, source_id: str) -> FolderSelection:
@@ -177,8 +186,17 @@ def _open_selection(project: FolderProject, source_id: str) -> FolderSelection:
 
 
 async def select(source_id: str) -> dict:
-    global _selected
+    global _selected, _audivren_target
     async with _LOCK:
+        if _host == "audivren" and _audivren:
+            target = _audivren.targets.get(source_id)
+            if target is None:
+                raise ValueError("OBJECT_NOT_FOUND")
+            token = uuid4().hex
+            _audivren_target = token, target
+            return {"token": token, "name": target["name"], "project": _audivren.public, "host": _host,
+                    "delivery": "audivren_new" if target["new"] else "audivren_replace", "duration": 0,
+                    "sample_rate": target.get("rate", 48000), "channels": target.get("channels", 2), "bits": 24}
         if _host == "wwise":
             return {**await wwise.select(source_id), "host": "wwise", "delivery": "replace"}
         if _project is None:
@@ -202,8 +220,12 @@ def selection(token: str) -> wwise.Selection | FolderSelection:
     return item
 
 
-async def deliver(token, tracks, duration) -> dict:
+async def deliver(token, tracks, duration, name="", bank_id=None) -> dict:
     async with _LOCK:
+        if _host == "audivren" and _audivren:
+            if _audivren_target is None or _audivren_target[0] != token:
+                raise ValueError("SESSION_REVOKED")
+            return await audivren.deliver(_audivren, _audivren_target[1], tracks, duration, name, bank_id)
         item = selection(token)
         if isinstance(item, wwise.Selection):
             return await wwise.writeback(token, tracks, duration)

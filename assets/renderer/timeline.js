@@ -5,7 +5,7 @@
     const { waveform } = window.SoundBotRenderer;
     const fx = window.SoundBotEffects;
     const { t, number, describeError, setText } = window.SoundBotI18n;
-    const hosts = Object.freeze({ wwise: 'Wwise', fmod: 'FMOD Studio', cri: 'CRI Atom Craft' });
+    const hosts = Object.freeze({ wwise: 'Wwise', audivren: 'Audivren', fmod: 'FMOD Studio', cri: 'CRI Atom Craft' });
     const savedHost = localStorage.getItem('soundbot-middleware-host');
     let host = Object.hasOwn(hosts, savedHost) ? savedHost : 'wwise';
     let connection;
@@ -60,7 +60,9 @@
         dirty = value;
         desktop?.editingDirty(value);
         $('wwiseWriteState').textContent = value ? t(host === 'wwise' ? '有未写回编辑' : '有未交付编辑') : t('未修改');
-        $('btnExportWwise').disabled = !value || !target || busy || !duration();
+        const missingBank = target?.delivery === 'audivren_new' && connection?.banks?.length && !$('aapiBank').value;
+        $('btnExportWwise').disabled = !value || !target || busy || !duration() || Boolean(missingBank)
+            || (host === 'audivren' && !connection?.write);
         $('dawTracks').inert = busy;
         if (busy) closeClipMenu();
         $('crossfadeCurve').disabled = busy || !autoCrossfade;
@@ -311,27 +313,30 @@
             $(id).disabled = busy;
         }
         $('waapiSettings').classList.toggle('hidden', local);
-        $('btnChooseHostProject').classList.toggle('hidden', !local);
+        const aapi = host === 'audivren';
+        $('aapiConnection').classList.toggle('hidden', !aapi);
+        $('aapiDelivery').classList.toggle('hidden', !aapi || target?.delivery !== 'audivren_new');
+        $('btnChooseHostProject').classList.toggle('hidden', !local || aapi);
         $('btnChooseHostProject').disabled = busy;
         $('btnConnectInline').disabled = $('btnWwiseConnect').disabled = busy;
         $('middlewareTreeTitle').textContent = t('{host} · 工程浏览器', { host: name });
-        const open = local ? t('打开工程…') : t('连接 Wwise');
+        const open = aapi ? t('连接 Audivren') : local ? t('打开工程…') : t('连接 Wwise');
         $('btnConnectInline').textContent = connection ? t('刷新工程') : open;
-        $('btnWwiseConnect').textContent = connection ? t(local ? '关闭工程' : '断开连接') : open;
+        $('btnWwiseConnect').textContent = connection ? t(local && !aapi ? '关闭工程' : '断开连接') : open;
         $('wwiseConnText').textContent = connection ? `${t(local ? '工程已打开' : '已连接')} · ${connection.project.name}`
             : t(local ? '未打开工程' : 'WAAPI 未连接');
         $('wwiseConnDot').classList.toggle('off', !connection);
         $('inspWaapiState').textContent = connection ? name : t('未连接');
-        $('middlewareSetupHint').textContent = t(local
+        $('middlewareSetupHint').textContent = t(aapi ? '在 Studio 启用 AAPI，然后在工作台粘贴地址和令牌。' : local
             ? '选择工程文件及宿主设置中实际使用的素材目录。'
             : '在 Wwise 中开启本机 WAAPI，并打开要编辑的工程。');
-        $('btnExportWwise').textContent = t(local ? '渲染新 WAV' : '渲染并导回 Wwise');
-        $('middlewareDeliveryMode').textContent = t(local ? '渲染为新 WAV，交由宿主导入' : '多轨混音 → 替换源 WAV · 保留 Sound SFX 与引用');
-        $('middlewareRecoveryPolicy').textContent = t(local ? '原始素材和工程文件保持不变' : '先备份原文件 · 不直接改 .wem');
+        $('btnExportWwise').textContent = t(aapi ? '交付到 Audivren' : local ? '渲染新 WAV' : '渲染并导回 Wwise');
+        $('middlewareDeliveryMode').textContent = t(aapi ? '导入新素材或替换现有源' : local ? '渲染为新 WAV，交由宿主导入' : '多轨混音 → 替换源 WAV · 保留 Sound SFX 与引用');
+        $('middlewareRecoveryPolicy').textContent = t(aapi ? '在 Studio 撤销或保存交付' : local ? '原始素材和工程文件保持不变' : '先备份原文件 · 不直接改 .wem');
     }
 
     function renderLog(render) {
-        setText($('middlewareLogText'), render || (() => t(host === 'wwise'
+        setText($('middlewareLogText'), render || (() => t(host === 'audivren' ? '选中工作单元以新增素材，或选中已有素材以替换音源。' : host === 'wwise'
             ? '多轨修改只保存在会话中；点击右侧“渲染并导回 Wwise”后才替换目标源 WAV。'
             : '多轨修改只保存在会话中。渲染后请在宿主中导入新素材。')));
         $('btnRevealMiddlewareFile').classList.toggle('hidden', !deliveredFile);
@@ -344,7 +349,10 @@
         renderHostLabels();
         $('wwiseConnText').textContent = t(host === 'wwise' ? '正在连接 WAAPI…' : '正在打开工程…');
         try {
-            const result = await desktop.desktopMedia('connect', { host, pick, url: $('waapiUrl').value.trim() });
+            const settings = host === 'audivren'
+                ? { url: $('aapiUrl').value.trim(), accessToken: $('aapiToken').value.trim() }
+                : { url: $('waapiUrl').value.trim() };
+            const result = await desktop.desktopMedia('connect', { host, pick, ...settings });
             if (!result) return;
             if (connection?.project?.path !== result.project?.path || connection?.project?.id !== result.project?.id) expanded.clear();
             connection = result;
@@ -370,6 +378,7 @@
         renderHostLabels();
         try {
             if (connection) await desktop.desktopMedia('disconnect');
+            if (host === 'audivren') $('aapiToken').value = '';
             connection = null;
             expanded.clear();
             if (nextHost === host) pendingClip = null;
@@ -398,6 +407,25 @@
             const selected = await desktop.desktopMedia('select', { id: item.id });
             target = selected;
             source = item;
+            if (host === 'audivren') {
+                const bankOptions = [new Option(t('选择 SoundBank'), '')];
+                for (const bank of connection.banks) bankOptions.push(new Option(bank.name, bank.id));
+                $('aapiBank').replaceChildren(...bankOptions);
+                $('aapiBank').disabled = !connection.banks.length;
+                if (connection.banks.length === 1) $('aapiBank').value = connection.banks[0].id;
+                $('aapiAssetName').value = pendingClip?.item?.name || 'SoundBot.wav';
+                tracks = [makeTrack({ label: '轨道 {count}', number: 1 })];
+                selectedTrack = tracks[0].id;
+                selectedClip = null;
+                dirtyState(false);
+                renderTree();
+                render();
+                if (pendingClip) {
+                    addClip(pendingClip.clip, pendingClip.item, true, 0);
+                    pendingClip = null;
+                }
+                return;
+            }
             const mainClip = { id: crypto.randomUUID(), name: selected.name, middleware_token: selected.token,
                 duration: selected.duration, maxDuration: selected.duration, offset: 0, start: 0,
                 gain: 0, fade_in: 0, fade_out: 0 };
@@ -1327,9 +1355,12 @@
         if (busy || !target || !dirty) return;
         const project = target.project.name;
         const expectedTarget = target;
+        const aapi = host === 'audivren';
         const replace = target.delivery === 'replace';
         const parameters = { project, name: source.name, rate: target.sample_rate, channels: target.channels, bits: target.bits };
-        const message = t(replace
+        const message = t(aapi ? (target.delivery === 'audivren_replace'
+            ? '将混音替换为 {project} 中「{name}」的新音源？'
+            : '将混音作为新素材交付到 {project} 的「{name}」？') : replace
             ? '将当前混音写回 {project} 中的「{name}」？规格 {rate} Hz、{channels} 声道、{bits} bit。原 WAV 会保留恢复备份。'
             : '将混音交付到 {project} 的素材目录？新 WAV 为 {rate} Hz、{channels} 声道、{bits} bit，原始素材将保留。', parameters);
         const warning = replace && target.library_reference ? `\n\n${t('此 WAV 也被音效库引用，写回后试听会读到更新后的音频。')}` : '';
@@ -1343,10 +1374,16 @@
         renderLog(() => t('正在渲染并验证…'));
         try {
             await fx.finishEditing(tracks.map(track => track.effects));
-            const session = { ...mixRequest(), token: target.token };
+            const session = { ...mixRequest(), token: target.token, ...(aapi ? {
+                delivery_name: $('aapiAssetName').value.trim(), bank_id: $('aapiBank').value || null
+            } : {}) };
             const result = await desktop.desktopMedia('writeback', session);
             dirtyState(false);
-            if (replace) {
+            if (aapi) {
+                emptySession();
+                renderLog(() => t('已交付到 Studio。可在 Studio 试听、撤销或保存。'));
+                say(t('已交付 {name}', { name: result.name }));
+            } else if (replace) {
                 emptySession();
                 renderLog(() => t('源 WAV 已更新 · Wwise 转换状态待确认'));
                 say(t('已更新 Wwise 源 WAV'));
@@ -1500,6 +1537,7 @@
         on('btnChooseHostProject', () => connect(true));
         on('btnRevealMiddlewareFile', () => deliveredFile && desktop.revealFile(deliveredFile));
         on('btnExportWwise', writeback);
+        $('aapiBank').onchange = () => dirtyState(dirty);
         on('btnShowLibrary', () => {
             const clip = active()?.clips.find(item => item.id === selectedClip);
             if (clip?.file_id) return ui.locateLibraryItem(clip.file_id);

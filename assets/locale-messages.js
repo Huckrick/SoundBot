@@ -5,6 +5,20 @@
     if (typeof module === 'object' && module.exports) module.exports = rows;
     else globalThis.SoundBotLocaleMessages = rows;
 })([
+    ["本机 AAPI 地址", "Local AAPI URL", "本機 AAPI 網址", "ローカル AAPI の URL", "URL local da AAPI", "URL local de AAPI"],
+    ["AAPI 访问令牌", "AAPI access token", "AAPI 存取權杖", "AAPI アクセストークン", "Token de acesso da AAPI", "Token de acceso de AAPI"],
+    ["连接 Audivren", "Connect to Audivren", "連線 Audivren", "Audivren に接続", "Conectar ao Audivren", "Conectar a Audivren"],
+    ["在 Studio 启用 AAPI，然后在工作台粘贴地址和令牌。", "Enable AAPI in Studio, then paste the URL and token in the workspace.", "在 Studio 啟用 AAPI，然後在工作台貼上網址和權杖。", "Studio で AAPI を有効にし、ワークスペースに URL とトークンを貼り付けます。", "Ative a AAPI no Studio e cole a URL e o token no espaço de trabalho.", "Activa AAPI en Studio y pega la URL y el token en el espacio de trabajo."],
+    ["交付到 Audivren", "Deliver to Audivren", "交付到 Audivren", "Audivren に転送", "Enviar ao Audivren", "Enviar a Audivren"],
+    ["导入新素材或替换现有源", "Import a new asset or replace an existing source", "匯入新素材或取代現有來源", "素材を取り込むか既存のソースを置き換えます", "Importe um novo recurso ou substitua a fonte existente", "Importa un recurso nuevo o sustituye una fuente existente"],
+    ["在 Studio 撤销或保存交付", "Undo or save the delivery in Studio", "在 Studio 復原或儲存交付", "Studio で転送を取り消すか保存します", "Desfaça ou salve o envio no Studio", "Deshaz o guarda el envío en Studio"],
+    ["选中工作单元以新增素材，或选中已有素材以替换音源。", "Choose a WorkUnit to add an asset, or select an asset to replace its source.", "選取工作單元以新增素材，或選取已有素材以取代音源。", "WorkUnit を選んで素材を追加するか、既存の素材を選んでソースを置き換えます。", "Escolha uma WorkUnit para adicionar um recurso ou selecione um recurso para substituir a fonte.", "Elige una WorkUnit para añadir un recurso o selecciona un recurso para sustituir su fuente."],
+    ["新素材名称", "New asset name", "新素材名稱", "新しい素材の名前", "Nome do novo recurso", "Nombre del recurso nuevo"],
+    ["目标 SoundBank", "Destination SoundBank", "目標 SoundBank", "転送先の SoundBank", "SoundBank de destino", "SoundBank de destino"],
+    ["选择 SoundBank", "Choose a SoundBank", "選擇 SoundBank", "SoundBank を選択", "Escolha um SoundBank", "Elige un SoundBank"],
+    ["将混音替换为 {project} 中「{name}」的新音源？", "Use this mix as the new source for “{name}” in {project}?", "以此混音取代 {project} 中「{name}」的音源？", "このミックスを {project} の「{name}」の新しいソースにしますか？", "Usar esta mixagem como nova fonte de “{name}” em {project}?", "¿Usar esta mezcla como fuente nueva de «{name}» en {project}?"],
+    ["将混音作为新素材交付到 {project} 的「{name}」？", "Send the mix as a new asset to “{name}” in {project}?", "將混音作為新素材交付到 {project} 的「{name}」？", "ミックスを新しい素材として {project} の「{name}」に転送しますか？", "Enviar a mixagem como novo recurso para “{name}” em {project}?", "¿Enviar la mezcla como recurso nuevo a «{name}» en {project}?"],
+    ["已交付到 Studio。可在 Studio 试听、撤销或保存。", "Delivered to Studio. Audition, undo, or save it there.", "已交付到 Studio。可在 Studio 試聽、復原或儲存。", "Studio に転送しました。Studio で試聴、取り消し、保存ができます。", "Enviado ao Studio. Você pode ouvir, desfazer ou salvar no Studio.", "Enviado a Studio. Allí puedes escuchar, deshacer o guardar."],
     ["第三方效果器", "Third-party effects", "第三方效果器", "外部エフェクト", "Efeitos de terceiros", "Efectos de terceros"],
     ["添加第三方效果器", "Add a third-party effect", "新增第三方效果器", "外部エフェクトを追加", "Adicionar efeito de terceiros", "Añadir efecto de terceros"],
     ["添加插件", "Add plug-in", "新增外掛程式", "プラグインを追加", "Adicionar plug-in", "Añadir complemento"],

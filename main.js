@@ -1707,7 +1707,9 @@ function setupIpcHandlers() {
       if (action === 'connect') {
         const host = data.host;
         let selection;
-        if (host === 'wwise') {
+        if (host === 'audivren') {
+          selection = { url: data.url, access_token: data.accessToken };
+        } else if (host === 'wwise') {
           selection = { url: data.url };
         } else {
           if (!Object.hasOwn(middlewareProjects, host)) throw new Error('未知媒体操作');
@@ -1734,7 +1736,7 @@ function setupIpcHandlers() {
           method: 'POST', headers: { 'Content-Type': 'application/json', 'X-SoundBot-IPC': desktopToken },
           body: JSON.stringify({ host, ...selection })
         });
-        if (host !== 'wwise') middlewareFolders.set(host, selection);
+        if (Object.hasOwn(middlewareProjects, host)) middlewareFolders.set(host, selection);
         return result;
       }
       if (!Object.hasOwn(handlers, action)) throw new Error('未知媒体操作');

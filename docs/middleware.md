@@ -67,3 +67,13 @@ SoundBot implements folder browsing and WAV export for these workflows. The step
 | CRI Atom Craft | Choose the `.atmcproject` file and the project's or Work Unit's Materials directory. SoundBot targets a new 48 kHz / 24-bit WAV. | Register the exported file in Atom Craft, then add it to a Cue or track. |
 
 Both paths deliver a new WAV into the selected folder. Manage events, Cues, and other project objects in the host. Feedback from project copies is welcome. Include the OS, host version, and the step that worked or failed: finding the folder, preview, export, or host registration. [Issue](https://github.com/Huckrick/SoundBot/issues/new/choose) · [Discussions](https://github.com/Huckrick/SoundBot/discussions)
+
+## Audivren Studio (AAPI v1)
+
+In Audivren Studio, open **Settings → Automation & AAPI**, enable AAPI, and issue a token with edit permission. In SoundBot's **Middleware Workspace**, choose **Audivren** and paste the local URL and token. Check the project name shown after connecting.
+
+Choose a WorkUnit to add a new asset or select an existing Asset to replace its source. Add library clips, waveform selections, or a mix to the timeline. For a new asset, enter a name and pick a SoundBank. **Deliver to Audivren** renders a PCM WAV and applies one edit in the open Studio. Listen, Undo, or save in Studio. A replacement preserves the old audio, object identity and references.
+
+### 中文
+
+在 Audivren Studio 的「设置 → 自动化与 AAPI」启用接口并签发读写令牌。在 SoundBot「中间件工作台」选择 Audivren，贴入本机地址和令牌并核对工程名。选择工作单元新增素材，或选择已有 Asset 替换音源。将库内素材、波形选区或混音放到时间线。新增时填写名称并选定 SoundBank。点「交付到 Audivren」可渲染 WAV，并将结果作为一次可撤销编辑发送到 Studio，在 Studio 试听或保存。

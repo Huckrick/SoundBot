@@ -121,6 +121,8 @@ class WwiseConnection(BaseModel):
 
 class HostMixRequest(MixRequest):
     token: str = Field(max_length=64)
+    delivery_name: str = Field(default="", max_length=128)
+    bank_id: str | None = Field(default=None, max_length=36)
 
 
 class MiddlewareConnection(BaseModel):
@@ -128,6 +130,7 @@ class MiddlewareConnection(BaseModel):
     url: str = Field(default="ws://127.0.0.1:8080/waapi", max_length=256)
     project_path: str = Field(default="", max_length=32768)
     source_directory: str = Field(default="", max_length=32768)
+    access_token: str = Field(default="", max_length=64)
 
 
 class CleanupRequest(BaseModel):
@@ -466,7 +469,7 @@ async def middleware_connect(request: MiddlewareConnection, x_soundbot_ipc: str 
     _trusted(x_soundbot_ipc)
     try:
         return await middleware.connect(request.host, url=request.url, project_path=request.project_path,
-                                        source_directory=request.source_directory)
+                                        source_directory=request.source_directory, access_token=request.access_token)
     except (OSError, ValueError) as exc:
         raise HTTPException(422, str(exc)) from exc
 
@@ -504,7 +507,7 @@ async def middleware_deliver(request: HostMixRequest, x_soundbot_ipc: str | None
                for track in request.tracks for clip in track.clips):
             raise ValueError("请重新选择中间件音频源")
         tracks, duration = await asyncio.to_thread(_mix_request, request)
-        return await middleware.deliver(request.token, tracks, duration)
+        return await middleware.deliver(request.token, tracks, duration, request.delivery_name, request.bank_id)
     except (OSError, ValueError, AudioServiceError) as exc:
         raise HTTPException(422, str(exc)) from exc
 

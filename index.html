@@ -828,7 +828,11 @@ dialog::backdrop{background:var(--overlay)} dialog.modal{color:var(--tx1);margin
       <aside class="rail wwise-rail" id="wwiseRail">
         <div class="rail-sec">
           <div class="sec-label" id="middlewareTreeTitle">工程浏览器</div>
-          <select class="host-select" id="middlewareHost" aria-label="音频中间件"><option value="wwise">Wwise</option><option value="fmod">FMOD Studio</option><option value="cri">CRI Atom Craft</option></select>
+          <select class="host-select" id="middlewareHost" aria-label="音频中间件"><option value="wwise">Wwise</option><option value="audivren">Audivren</option><option value="fmod">FMOD Studio</option><option value="cri">CRI Atom Craft</option></select>
+          <div id="aapiConnection" class="wwise-filter hidden">
+            <input id="aapiUrl" type="text" aria-label="本机 AAPI 地址" placeholder="本机 AAPI 地址" autocomplete="off">
+            <input id="aapiToken" type="password" aria-label="AAPI 访问令牌" placeholder="AAPI 访问令牌" autocomplete="off">
+          </div>
           <div class="conn-line"><span class="conn-dot" id="wwiseConnDot"></span><span id="wwiseConnText">未连接</span></div>
           <div class="wwise-filter"><input id="wwiseFilter" placeholder="筛选对象或路径…" aria-label="筛选工程素材"></div>
         </div>
@@ -845,6 +849,10 @@ dialog::backdrop{background:var(--overlay)} dialog.modal{color:var(--tx1);margin
             <button class="pill-btn" id="btnAddTrack">＋ 新轨道</button>
             <button class="pill-btn" id="btnMiniLibraryInline">音效库</button>
           </div>
+        </div>
+        <div class="daw-toolbar hidden" id="aapiDelivery">
+          <label for="aapiAssetName">新素材名称</label><input id="aapiAssetName" type="text" maxlength="128">
+          <label for="aapiBank">目标 SoundBank</label><select id="aapiBank"></select>
         </div>
         <div class="daw-toolbar">
           <span>多轨会话 <b id="dawTrackCount">—</b></span>
@@ -1147,7 +1155,7 @@ dialog::backdrop{background:var(--overlay)} dialog.modal{color:var(--tx1);margin
         </section>
         <section class="settings-page hidden" id="settings-wwise">
           <div class="set-row"><label for="middlewareSettingsHost">音频中间件</label>
-            <select id="middlewareSettingsHost"><option value="wwise">Wwise</option><option value="fmod">FMOD Studio</option><option value="cri">CRI Atom Craft</option></select>
+            <select id="middlewareSettingsHost"><option value="wwise">Wwise</option><option value="audivren">Audivren</option><option value="fmod">FMOD Studio</option><option value="cri">CRI Atom Craft</option></select>
           </div>
           <div class="set-row" id="waapiSettings"><label for="waapiUrl">本机 WAAPI 地址</label>
             <input type="text" id="waapiUrl" value="ws://127.0.0.1:8080/waapi">
