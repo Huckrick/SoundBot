@@ -140,10 +140,14 @@ def _load_folder(host: Host, project_path: str, source_directory: str) -> Folder
     return session
 
 
-async def connect(host: Host, *, url: str = "", project_path: str = "", source_directory: str = "", access_token: str = "") -> dict:
+async def connect(host: Host, *, url: str = "", project_path: str = "", source_directory: str = "", access_token: str = "", pairing_code: str = "") -> dict:
     global _host, _project, _selected, _audivren, _audivren_target
     async with _LOCK:
         if host == "audivren":
+            if pairing_code:
+                url, access_token = await audivren.pair(pairing_code)
+            elif _audivren and not access_token and (not url or url.rstrip("/") == _audivren.endpoint):
+                url, access_token = _audivren.endpoint, _audivren.token
             connected, result = await audivren.connect(url, access_token)
             await wwise.disconnect()
             _host, _project, _selected = host, None, None

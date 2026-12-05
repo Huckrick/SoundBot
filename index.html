@@ -275,6 +275,7 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:12px;heigh
 .conn-line{display:flex;align-items:center;gap:7px;padding:0 14px 12px;font-size:10.5px;color:var(--tx2)}
 .conn-dot{width:6px;height:6px;border-radius:50%;background:var(--tx1);flex:none}
 .conn-dot.off{background:var(--tx3)}
+#aapiManualConnection summary{margin:0 12px 10px;cursor:pointer;font-size:11.5px;color:var(--tx2)}
 .wwise-filter{margin:0 12px 10px;display:flex;align-items:center;border:1px solid var(--line);background:var(--bg2);border-radius:var(--r-sm);padding:6px 9px}
 .wwise-filter input{width:100%;min-width:0;border:0;outline:0;background:transparent;color:var(--tx1);font-size:11.5px}
 .wwise-tree{flex:1;overflow:auto;padding:2px 8px 14px}
@@ -829,9 +830,17 @@ dialog::backdrop{background:var(--overlay)} dialog.modal{color:var(--tx1);margin
         <div class="rail-sec">
           <div class="sec-label" id="middlewareTreeTitle">工程浏览器</div>
           <select class="host-select" id="middlewareHost" aria-label="音频中间件"><option value="wwise">Wwise</option><option value="audivren">Audivren</option><option value="fmod">FMOD Studio</option><option value="cri">CRI Atom Craft</option></select>
-          <div id="aapiConnection" class="wwise-filter hidden">
-            <input id="aapiUrl" type="text" aria-label="本机 AAPI 地址" placeholder="本机 AAPI 地址" autocomplete="off">
-            <input id="aapiToken" type="password" aria-label="AAPI 访问令牌" placeholder="AAPI 访问令牌" autocomplete="off">
+          <div id="aapiConnection" class="hidden">
+            <div class="wwise-filter">
+              <input id="aapiPairCode" type="password" aria-label="SoundBot 配对码" placeholder="SoundBot 配对码" autocomplete="off" maxlength="24">
+            </div>
+            <button type="button" class="ghost-btn connect-button" id="btnDiscoverAapi">查找 Studio</button>
+            <div class="conn-line" id="aapiDiscoveryStatus" role="status"></div>
+            <details id="aapiManualConnection">
+              <summary>使用地址和令牌</summary>
+              <div class="wwise-filter"><input id="aapiUrl" type="text" aria-label="本机 AAPI 地址" placeholder="本机 AAPI 地址" autocomplete="off"></div>
+              <div class="wwise-filter"><input id="aapiToken" type="password" aria-label="AAPI 访问令牌" placeholder="AAPI 访问令牌" autocomplete="off"></div>
+            </details>
           </div>
           <div class="conn-line"><span class="conn-dot" id="wwiseConnDot"></span><span id="wwiseConnText">未连接</span></div>
           <div class="wwise-filter"><input id="wwiseFilter" placeholder="筛选对象或路径…" aria-label="筛选工程素材"></div>

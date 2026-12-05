@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import math
 import re
 import tempfile
@@ -16,6 +17,8 @@ from core.editing import write_wave
 
 _UPLOAD_LIMIT = 64 * 1024 * 1024
 _MAX_RESULTS = 20_000
+_PORTS = (53871, 53873, 53879)
+_PAIR_CODE = re.compile(r"([0-9]{4,5})-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}")
 
 
 @dataclass
@@ -88,6 +91,49 @@ def _read(response):
     return payload
 
 
+def _endpoint(port: int) -> str:
+    return f"http://127.0.0.1:{port}/aapi/v1"
+
+
+async def discover() -> list[str]:
+    async def probe(client, port):
+        url = _endpoint(port)
+        try:
+            async with client.stream("POST", f"{url}/hello") as response:
+                if not response.is_success:
+                    return None
+                body = bytearray()
+                async for chunk in response.aiter_raw(chunk_size=256):
+                    body.extend(chunk)
+                    if len(body) > 256:
+                        return None
+                if json.loads(body) == {"service": "audivren-aapi", "version": 1}:
+                    return url
+        except (httpx.HTTPError, ValueError):
+            return None
+
+    async with httpx.AsyncClient(follow_redirects=False, trust_env=False, timeout=0.6) as client:
+        endpoints = await asyncio.gather(*(probe(client, port) for port in _PORTS))
+    return [endpoint for endpoint in endpoints if endpoint is not None]
+
+
+async def pair(code: str) -> tuple[str, str]:
+    code = code.strip().upper()
+    match = _PAIR_CODE.fullmatch(code)
+    if not match or not 1024 <= int(match[1]) <= 65535:
+        raise ValueError("AAPI_PAIRING_INVALID")
+    endpoint = _endpoint(int(match[1]))
+    try:
+        async with httpx.AsyncClient(follow_redirects=False, trust_env=False, timeout=4) as client:
+            grant = _read(await client.post(f"{endpoint}/pair", json={"code": code}))
+    except httpx.HTTPError as error:
+        raise ValueError("AAPI_CONNECTION_FAILED") from error
+    token = grant.get("token")
+    if not isinstance(token, str) or not re.fullmatch(r"[0-9a-f]{64}", token):
+        raise ValueError("AAPI_INVALID_RESPONSE")
+    return endpoint, token
+
+
 async def connect(url: str, token: str) -> tuple[Connection, dict]:
     if not re.fullmatch(r"http://127\.0\.0\.1:[0-9]{1,5}/aapi/v1/?", url) or not re.fullmatch(r"[0-9a-f]{64}", token):
         raise ValueError("AAPI_INVALID_CONNECTION")
@@ -126,7 +172,7 @@ async def connect(url: str, token: str) -> tuple[Connection, dict]:
     connection.banks = [{"id": item["uuid"], "name": item["name"]} for item in banks]
     return connection, {
         "host": "audivren", "project": connection.public, "sources": list(connection.targets.values()),
-        "banks": connection.banks, "write": info["write"],
+        "banks": connection.banks, "write": info["write"], "endpoint": connection.endpoint,
     }
 
 
