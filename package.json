@@ -1,6 +1,6 @@
 {
   "name": "soundbot",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "SoundBot - local-first sound effects library and middleware workspace",
   "main": "main.js",
   "scripts": {
@@ -142,12 +142,17 @@
       {
         "from": "build/licenses",
         "to": "licenses/ffmpeg",
-        "filter": ["COPYING.*"]
+        "filter": [
+          "COPYING.*"
+        ]
       },
       {
         "from": "node_modules/electron/dist",
         "to": "licenses/electron",
-        "filter": ["LICENSE", "LICENSES.chromium.html"]
+        "filter": [
+          "LICENSE",
+          "LICENSES.chromium.html"
+        ]
       },
       {
         "from": "dist/backend/soundbot-backend",

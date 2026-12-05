@@ -1,13 +1,12 @@
 # SoundBot
 
-**Version / 版本:** 1.1.0<br>
+**Version / 版本:** 1.1.1<br>
 **Status / 状态:** Stable / 稳定版<br>
 
-## v1.1.0
+## v1.1.1
 
-- SoundBot detects Audivren Studio v0.2.0 in the Middleware Workspace and connects automatically. / SoundBot 在中间件工作台自动发现并连接 Audivren Studio v0.2.0。
-- Existing Assets load their original audio and waveforms into the timeline. A WorkUnit's Add asset action starts a new delivery. / 已有素材的原音频和波形会载入时间线。通过工作单元的「新增素材」开始新的交付。
-- Studio can audition, Undo, or save each SoundBot delivery. / 每次 SoundBot 交付都可以在 Studio 中试听、撤销或保存。
+- SoundBot requires an explicit SoundBank selection when a new Audivren delivery has available banks. / Audivren 工程已有 SoundBank 时，新素材交付需手动选择 Bank。
+- Audivren Studio v0.2.1 can receive new material before a SoundBank is created. / Audivren Studio v0.2.1 支持先交付素材，再创建 SoundBank。
 
 ## 功能 / Features
 

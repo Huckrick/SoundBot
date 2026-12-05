@@ -451,7 +451,6 @@
                 for (const bank of connection.banks) bankOptions.push(new Option(bank.name, bank.id));
                 $('aapiBank').replaceChildren(...bankOptions);
                 $('aapiBank').disabled = !connection.banks.length;
-                if (connection.banks.length === 1) $('aapiBank').value = connection.banks[0].id;
                 $('aapiAssetName').value = pendingClip?.item?.name || 'SoundBot.wav';
                 tracks = [makeTrack({ label: '轨道 {count}', number: 1 })];
                 selectedTrack = tracks[0].id;

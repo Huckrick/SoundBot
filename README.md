@@ -10,27 +10,28 @@
 
 ## Download SoundBot
 
-The current source version is **v1.1.0 (stable)**.
+The current source version is **v1.1.1 (stable)**.
 
-| Platform | v1.1.0 installer |
+| Platform | v1.1.1 installer |
 | --- | --- |
-| Windows 10 or 11, x64 | [Setup executable](https://github.com/Huckrick/SoundBot/releases/download/v1.1.0/SoundBot-Setup-1.1.0.exe) |
-| macOS 14 or later, Apple silicon | [Disk image](https://github.com/Huckrick/SoundBot/releases/download/v1.1.0/SoundBot-1.1.0-arm64.dmg) |
+| Windows 10 or 11, x64 | [Setup executable](https://github.com/Huckrick/SoundBot/releases/download/v1.1.1/SoundBot-Setup-1.1.1.exe) |
+| macOS 14 or later, Apple silicon | [Disk image](https://github.com/Huckrick/SoundBot/releases/download/v1.1.1/SoundBot-1.1.1-arm64.dmg) |
 
 On Windows, run the setup executable. On macOS, open the disk image and drag SoundBot into Applications. The release includes a SHA-256 checksum file and records the signing status. [Latest release](https://github.com/Huckrick/SoundBot/releases/latest) · [Previous releases](docs/release-history.md)
 
-## What's new in v1.1.0
+## What's new in v1.1.1
 
-- **Automatic Audivren connection.** Choose Audivren in the Middleware Workspace while Audivren Studio v0.2.0 is open under the same desktop account. Review permissions and revoke access in Studio.
-- **Original audio in the timeline.** Select an existing Audivren Asset to load its original waveform and audition or edit it. A replacement preserves the Asset ID and Event references.
-- **New audio delivery.** Choose **Add asset** in a WorkUnit and select a SoundBank. SoundBot sends your rendered mix to Studio, where the Asset, Sound, and playable Event appear together as one undoable edit.
+- **Explicit SoundBank selection.** When adding a new Asset to Audivren, choose the destination SoundBank whenever the project has one or more banks. A sole bank now also requires a selection.
+- **Projects without SoundBanks.** With Audivren Studio v0.2.1, deliver new material to the WorkUnit and add its Event to a SoundBank later.
+
+[Changelog](CHANGELOG.md)
 
 ## Edit and deliver to Audivren
 
-1. **Open a project** in [Audivren Studio v0.2.0](https://github.com/Huckrick/Audivren/releases/tag/v0.2.0).
+1. **Open a project** in [Audivren Studio](https://github.com/Huckrick/Audivren/releases/latest).
 2. **Select Audivren** in SoundBot's Middleware Workspace and confirm the displayed project name.
 3. **Choose your target.** An existing Asset opens its source audio on the **Original source** track. **Add asset** opens a new timeline for material from your library.
-4. **Edit and audition.** Trim clips, adjust gain and fades, layer tracks, or add effects. Select a SoundBank when adding a new Asset.
+4. **Edit and audition.** Trim clips, adjust gain and fades, layer tracks, or add effects. Select a SoundBank when adding a new Asset to a project that has banks.
 5. **Deliver to Audivren.** SoundBot renders a WAV and sends the edit to Studio. Review it there, undo it, or save the project.
 
 For permissions and read-only connections, see Studio's **Settings → Automation & AAPI**. [Audivren AAPI guide](https://github.com/Huckrick/Audivren/blob/v0.2.0/docs/public/AAPI.md)

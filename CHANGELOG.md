@@ -4,6 +4,13 @@ Release history for SoundBot. Download current Windows and macOS installers from
 
 ## [Unreleased] / 未发布
 
+## [1.1.1] - 2026-12-06
+
+### Fixed / 修复
+
+- Leave the destination SoundBank unselected when a new Audivren delivery has one or more available banks. / 向已有 SoundBank 的 Audivren 工程交付新素材时，需手动选择目标 Bank，即使工程只有一个 Bank。
+- In Audivren Studio v0.2.1, delivery to a project without SoundBanks leaves the new Event available for later assignment. / 在 Audivren Studio v0.2.1 中，向尚无 SoundBank 的工程交付后，可稍后将新 Event 加入 Bank。
+
 ## [1.1.0] - 2026-12-05
 
 ### Added / 新增
@@ -373,7 +380,8 @@ This historical prerelease is available as a source tag. The public release list
 - The Windows release gate starts the frozen backend with a clean `PATH` and no system FFmpeg, then requires the complete format matrix, exact waveforms, CLAP, Chroma, hybrid search, `win-unpacked`, and NSIS installer integrity checks to pass before publishing. / Windows 发布门禁会在干净 `PATH`、无系统 FFmpeg 下启动冻结后端，并要求全格式矩阵、精确波形、CLAP、Chroma、混合搜索、`win-unpacked` 与 NSIS 安装包完整性检查全部通过后才允许发布。
 - CI builds Windows x64 and macOS arm64 only on native runners and blocks release creation if any functional smoke test, model check, metadata check, package check, or installer check fails. / CI 仅在原生 runner 构建 Windows x64 与 macOS arm64，并在任一功能冒烟、模型、元数据、应用包或安装包检查失败时阻止创建 Release。
 
-[Unreleased]: https://github.com/Huckrick/SoundBot/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/Huckrick/SoundBot/compare/v1.1.1...HEAD
+[1.1.1]: https://github.com/Huckrick/SoundBot/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/Huckrick/SoundBot/compare/v1.0.17...v1.1.0
 [1.0.17]: https://github.com/Huckrick/SoundBot/compare/v1.0.16...v1.0.17
 [1.0.16]: https://github.com/Huckrick/SoundBot/compare/v1.0.15...v1.0.16
