@@ -363,7 +363,7 @@ def wave_stream(blocks, rate, channels, frames, bits=16):
         yield b"\0"
 
 
-def write_wave(path, tracks, rate, channels, duration, bits):
+def write_wave(path, tracks, rate, channels, duration, bits, *, cancel_check=None, on_progress=None):
     if not math.isfinite(duration) or duration <= 0:
         raise ValueError("音频长度无效或超出 WAV 大小限制")
     frames = round(duration * rate)
@@ -376,11 +376,15 @@ def write_wave(path, tracks, rate, channels, duration, bits):
         blocks = mix(tracks, rate, channels, duration, tails=True)
         try:
             for samples in blocks:
+                if cancel_check is not None:
+                    cancel_check()
                 frames += len(samples)
                 size = frames * channels * width
                 if size + (size & 1) > 0xffffffff - 36:
                     raise ValueError("音频长度无效或超出 WAV 大小限制")
                 writer.writeframesraw(pcm_bytes(samples, bits))
+                if on_progress is not None:
+                    on_progress(frames)
         finally:
             blocks.close()
     # PCM RIFF chunks are word-aligned. Pad without counting an audio frame.

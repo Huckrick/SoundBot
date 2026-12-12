@@ -4,6 +4,21 @@ Release history for SoundBot. Download current Windows and macOS installers from
 
 ## [Unreleased] / 未发布
 
+## [2.0.0] - 2026-12-12
+
+### Added / 新增
+
+- Add a scoped local REST API and bundled STDIO MCP bridge: filter by local keywords and metadata, pass short native audio to the connected model for listening verification, then render and export WAV audio. / 新增按音效库和导出目录授权的本机 REST API 与 STDIO MCP：先本机关键词及元数据初筛，再向接入模型提供短音频听辨核对，最后渲染并导出 WAV。
+- Add Automation & MCP settings in all six UI languages, revocable client credentials, bounded audio queues and budgets, task cancellation, cache recovery and explicit in-app review actions. / 六种界面语言均新增自动化设置，支持撤销凭据、音频队列与预算限制、任务取消、缓存恢复及主动查看结果。
+- After listening-based selection, export the whole sound or chosen region as a new WAV for a DAW, local application or the connected client's file-upload workflow. / 根据听辨确定素材及区间后，将完整音效或选定片段导出为新 WAV，交给 DAW、本机应用或接入客户端的文件上传流程使用。
+
+[Setup, API and limits / 接入、接口与限制](https://github.com/Huckrick/SoundBot/blob/v2.0.0/docs/automation.md)
+
+### Packaging and migration / 打包与迁移
+
+- Bundle the pinned official MCP Python SDK and current-user credential ACL support on Windows; clients launch the installed backend without a separate Python or model installation. / 打包固定版本的官方 MCP Python SDK 和 Windows 当前用户凭据访问控制，客户端直接启动安装包后端，无需另装 Python 或模型。
+- Back up SQLite before the transactional schema v9 migration. Preserve existing library UUIDs, source paths, tags, folder exclusions and keyword indexes. / 数据库升级到架构 v9 前先备份，以事务迁移，并保留既有素材 UUID、来源路径、标签、目录排除项和关键词索引。
+
 ## [1.1.1] - 2026-12-06
 
 ### Fixed / 修复
@@ -380,7 +395,8 @@ This historical prerelease is available as a source tag. The public release list
 - The Windows release gate starts the frozen backend with a clean `PATH` and no system FFmpeg, then requires the complete format matrix, exact waveforms, CLAP, Chroma, hybrid search, `win-unpacked`, and NSIS installer integrity checks to pass before publishing. / Windows 发布门禁会在干净 `PATH`、无系统 FFmpeg 下启动冻结后端，并要求全格式矩阵、精确波形、CLAP、Chroma、混合搜索、`win-unpacked` 与 NSIS 安装包完整性检查全部通过后才允许发布。
 - CI builds Windows x64 and macOS arm64 only on native runners and blocks release creation if any functional smoke test, model check, metadata check, package check, or installer check fails. / CI 仅在原生 runner 构建 Windows x64 与 macOS arm64，并在任一功能冒烟、模型、元数据、应用包或安装包检查失败时阻止创建 Release。
 
-[Unreleased]: https://github.com/Huckrick/SoundBot/compare/v1.1.1...HEAD
+[Unreleased]: https://github.com/Huckrick/SoundBot/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/Huckrick/SoundBot/compare/v1.1.1...v2.0.0
 [1.1.1]: https://github.com/Huckrick/SoundBot/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/Huckrick/SoundBot/compare/v1.0.17...v1.1.0
 [1.0.17]: https://github.com/Huckrick/SoundBot/compare/v1.0.16...v1.0.17

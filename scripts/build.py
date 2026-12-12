@@ -26,6 +26,7 @@ import argparse
 import json
 import platform
 import struct
+import tempfile
 from pathlib import Path
 from typing import Optional
 
@@ -149,7 +150,7 @@ def verify_native_backend_bundle(bundle_dir: Path) -> Path:
 
 
 def verify_frozen_runtime_assets(bundle_dir: Path, target_platform: str) -> None:
-    """Run the release-level PyAV/FFmpeg/license gate."""
+    """Verify native audio, licenses, and the bundled MCP stdio entry point."""
     arch = "x64" if target_platform == "windows" else "arm64"
     run_command([
         sys.executable,
@@ -158,6 +159,12 @@ def verify_frozen_runtime_assets(bundle_dir: Path, target_platform: str) -> None
         "--platform", target_platform,
         "--arch", arch,
     ])
+    with tempfile.TemporaryDirectory(prefix="soundbot-mcp-build-") as temporary:
+        test_env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1",
+                        SOUNDBOT_USER_DATA_DIR=str(Path(temporary) / "data"),
+                        SOUNDBOT_TEST_MCP_EXECUTABLE=str(backend_executable_path(bundle_dir).resolve()))
+        run_command([sys.executable, "-m", "unittest", "discover", "-s", str(PROJECT_ROOT / "tests"),
+                     "-p", "test_automation.py", "-v"], cwd=PROJECT_ROOT, env=test_env)
 
 
 def verify_release_metadata(release_tag: Optional[str] = None) -> None:

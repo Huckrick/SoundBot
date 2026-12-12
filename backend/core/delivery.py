@@ -104,6 +104,22 @@ def publish_daw(directory, name, tracks, rate, channels, duration, bits, *, vali
 
 
 def publish_wave(directory, name, tracks, rate, channels, duration, bits, *, kind="clip", validate=None):
+    return _publish(directory, name,
+                    lambda stage: write_wave(stage, tracks, rate, channels, duration, bits), kind, validate)
+
+
+def publish_file(directory, name, source, *, validate=None, cancel_check=None):
+    """Publish an already validated render using the same no-overwrite protocol."""
+    def copy(stage):
+        with Path(source).open("rb") as reader, stage.open("wb") as writer:
+            while block := reader.read(1024 * 1024):
+                if cancel_check is not None:
+                    cancel_check()
+                writer.write(block)
+    return _publish(directory, name, copy, "clip", validate)
+
+
+def _publish(directory, name, prepare, kind, validate):
     directory = Path(directory).resolve(strict=True)
     if not directory.is_dir():
         raise ValueError("DAW 媒体目录不可用" if kind == "clip" else "请选择有效的工程素材目录")
@@ -111,7 +127,7 @@ def publish_wave(directory, name, tracks, rate, channels, duration, bits, *, kin
     if validate is not None:
         validate()
     with staging(directory) as stage:
-        write_wave(stage, tracks, rate, channels, duration, bits)
+        prepare(stage)
         _sync_file(stage)
         digest = sha256(stage)
         with _PUBLISH_LOCK, get_db_manager().get_cursor() as cur:
@@ -206,6 +222,12 @@ def _cleanup_row(row):
     if not re.fullmatch(r"\.soundbot-[a-f0-9]{32}\.(?:wav|f32)\.part", path.name):
         return False
     try:
+        if row["state"] == "automation" and row["target"]:
+            target = Path(row["target"])
+            if (target.parent != config.get_user_data_dir() / "cache" / "automation"
+                    or not re.fullmatch(r"[a-f0-9]{32}\.wav", target.name) or target.is_symlink()):
+                return False
+            target.unlink(missing_ok=True)
         if row["state"] == "replacing":
             target = Path(row["target"])
             if target.is_symlink():
@@ -231,7 +253,7 @@ def recover_managed_files():
     db = get_db_manager()
     with db.get_cursor() as cur:
         cur.execute("UPDATE render_files SET state='orphan' WHERE state='active'")
-        rows = cur.execute("SELECT * FROM render_files WHERE state IN ('orphan','replacing')").fetchall()
+        rows = cur.execute("SELECT * FROM render_files WHERE state IN ('orphan','replacing','automation')").fetchall()
     for row in rows:
         if _cleanup_row(row):
             with db.get_cursor() as cur:
@@ -258,6 +280,8 @@ def cleanup(*, execute=False, paths=None):
         files.append({"path": str(path), "bytes": size, "reason": "未完成的音频暂存",
                       "removed": removed, "eligible": True})
     files.extend(get_audio_service().cleanup_playback_cache(execute=execute, paths=paths))
+    from core.automation import get_service
+    files.extend(get_service().cache_entries(execute=execute, paths=paths))
     with db.get_cursor() as cur:
         backups = [dict(row) for row in cur.execute(
             "SELECT id,target,created_at FROM wwise_backups ORDER BY created_at DESC LIMIT 200")]

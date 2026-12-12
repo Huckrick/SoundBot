@@ -159,6 +159,10 @@
     async function playLibrary() {
         const item = state.selected;
         if (!item || item.missing) return say(t('请选择可用的音频素材'));
+        if (item.automation_result) {
+            return playback.playSource(api.url(`/api/v1/automation/admin/results/${item.automation_result}/source`),
+                state.position, () => { state.position = 0; syncTransport(); });
+        }
         const range = state.range;
         const edits = currentClip();
         const masterEffects = libraryEffects ? fx().enabled(libraryEffects, true) : [];
@@ -210,7 +214,7 @@
 
     function currentClip() {
         const item = state.selected;
-        if (!item?.duration || item.missing) return null;
+        if (!item?.duration || item.missing || item.automation_result) return null;
         const [offset, end] = state.range || [0, item.duration];
         const duration = end - offset;
         if (duration <= 0.001) return null;
@@ -317,11 +321,12 @@
         state.pan = 0;
         $('zoomLevel').textContent = '100%';
         for (const id of ['fadeIn', 'fadeOut', 'clipGain']) $(id).value = saved?.controls[id] ?? 0;
-        if (isLibrary()) updateAssetDetails(item);
+        if (isLibrary()) updateAssetDetails(item?.automation_result ? null : item);
+        for (const id of ['fadeIn', 'fadeOut', 'clipGain', 'clipName']) $(id).disabled = Boolean(item?.automation_result);
         $('editorFileName').title = item?.path || '';
         $('editorFileName').textContent = item?.title || item?.filename || '—';
         $('clipName').value = saved?.name || '';
-        $('editorSourceBadge').textContent = libraryName(state.library);
+        $('editorSourceBadge').textContent = item?.automation_result ? t('自动化渲染') : libraryName(state.library);
         $('sampleRateInfo').textContent = item?.sample_rate ? `${number(item.sample_rate)} Hz` : '';
         updateRange();
         if (isLibrary()) {
@@ -346,7 +351,9 @@
         const current = peakRequest = new AbortController();
         setText($('waveformStatus'), () => t('正在读取波形…'));
         try {
-            const result = await api.get(fileRoute(item.id, 'waveform'), { signal: current.signal });
+            const waveRoute = item.automation_result
+                ? `/api/v1/automation/admin/results/${item.automation_result}/waveform` : fileRoute(item.id, 'waveform');
+            const result = await api.get(waveRoute, { signal: current.signal });
             if (current.signal.aborted) return;
             state.waveform = result.peaks;
             if (!item.duration && result.duration) item.duration = result.duration;
@@ -494,6 +501,7 @@
 
     function loadAssetDetails() {
         const item = state.selected;
+        if (item?.automation_result) return;
         if (!isLibrary() || !item || $('detailPanel').classList.contains('hidden')) return;
         const status = $('assetDetailsStatus');
         status.hidden = true;
@@ -1657,23 +1665,28 @@
         const job = activeJobs.find(item => item.state === 'running') || activeJobs[0];
         const label = jobLabel(job.kind);
         $('jobName').textContent = `${label} · ${job.library_name}${activeJobs.length > 1 ? ` (+${number(activeJobs.length - 1)})` : ''}`;
-        if (job.expected > 0) {
-            progress.max = job.expected;
-            progress.value = Math.min(job.processed, job.expected);
+        const expected = job.kind?.startsWith('automation_') ? job.total : job.expected;
+        if (expected > 0) {
+            progress.max = expected;
+            progress.value = Math.min(job.processed, expected);
         } else progress.removeAttribute('value');
-        $('jobCount').textContent = job.expected > 0
-            ? `${number(job.processed)} / ${number(job.expected)}`
+        $('jobCount').textContent = expected > 0
+            ? job.kind?.startsWith('automation_')
+                ? number(Math.min(1, job.processed / expected), { style: 'percent', maximumFractionDigits: 0 })
+                : `${number(Math.min(job.processed, expected))} / ${number(expected)}`
             : job.processed ? number(job.processed) : t(job.state === 'pending' ? '排队中' : '处理中');
     }
 
-    const jobLabel = kind => t({ keyword_rebuild: '关键词索引', metadata_refresh: '刷新素材元数据' }[kind] || '导入');
+    const jobLabel = kind => t({ keyword_rebuild: '关键词索引', metadata_refresh: '刷新素材元数据',
+        automation_preview: '自动化试听', automation_render: '自动化渲染', automation_export: '自动化导出' }[kind] || '导入');
 
     function renderJobs() {
         const status = { pending: '排队中', running: '处理中', completed: '已完成', cancelled: '已暂停', failed: '已中断' };
         const rows = [...activeJobs.filter(job => job.project_id !== state.library?.id), ...state.jobs].map(job => {
             const node = el('div', null, 'jobs-item');
             const title = jobLabel(job.kind);
-            node.append(el('div', `${title} · ${t(job.stage === 'partial' ? '已完成，有失败项' : status[job.state] || '处理中，尚无状态')}${job.library_name ? ` · ${job.library_name}` : ''}`));
+            const statusLabel = job.state === 'cancelled' && job.kind?.startsWith('automation_') ? '请求已取消' : status[job.state];
+            node.append(el('div', `${title} · ${t(job.stage === 'partial' ? '已完成，有失败项' : statusLabel || '处理中，尚无状态')}${job.library_name ? ` · ${job.library_name}` : ''}`));
             if (job.discovered != null) node.append(el('div',
                 t('已发现 {discovered} · 入库 {imported} · 未变更 {unchanged} · 失败 {failed}', { discovered: job.discovered, imported: job.imported, unchanged: job.unchanged, failed: job.failures })));
             if (job.error_message) {
@@ -1690,14 +1703,22 @@
                 }));
                 node.append(details);
             }
-            if (job.kind === 'catalog_import' && ['pending', 'running'].includes(job.state)) {
-                node.append(button(t('暂停'), async () => { await api.delete(`/api/v1/jobs/${job.id}`); await refreshJobs(); }));
+            if ((job.kind === 'catalog_import' || job.kind?.startsWith('automation_')) && ['pending', 'running'].includes(job.state)) {
+                node.append(button(t(job.kind === 'catalog_import' ? '暂停' : '取消'), async () => { await api.delete(`/api/v1/jobs/${job.id}`); await refreshJobs(); }));
             }
             if (job.kind === 'catalog_import' && ['cancelled', 'failed'].includes(job.state)) {
                 node.append(button(t('继续'), async () => { await api.post(`/api/v1/jobs/${job.id}/resume`, {}); await refreshJobs(libraryRevision, true); }));
             }
             if (job.kind === 'catalog_import' && job.state === 'completed' && job.failed_items?.length) {
                 node.append(button(t('重试失败项'), async () => { await api.post(`/api/v1/jobs/${job.id}/retry`, {}); await refreshJobs(libraryRevision, true); }));
+            }
+            if (job.kind === 'automation_render' && job.state === 'completed') {
+                node.append(button(t('查看'), async () => {
+                    const result = await api.post(`/api/v1/automation/admin/jobs/${job.id}/presentation`, {});
+                    const item = await api.get(`/api/v1/automation/admin/presentations/${result.presentation_id}`);
+                    modal('ovJobs', false);
+                    await showAutomationPresentation(item);
+                }));
             }
             return node;
         });
@@ -2276,6 +2297,33 @@
         }
     }
 
+    async function showAutomationPresentation(item) {
+        const library = state.libraries.find(row => row.id === item.library_id);
+        if (!library) throw new Error('素材不存在');
+        if (state.library?.id !== library.id) await switchLibrary(library);
+        if (state.library?.id !== library.id) return;
+        await switchWorkspace('library');
+        if (state.workspace !== 'library') return;
+        if (item.audio) {
+            await select({ ...item.audio, id: `automation:${item.result_id}`, automation_result: item.result_id, format: 'wav' });
+        } else if (item.asset_id) {
+            await locateLibraryItem(item.asset_id);
+        } else {
+            const query = item.query;
+            state.search = query.query || '';
+            $('searchInput').value = state.search;
+            $('queryEcho').textContent = '';
+            $('filterFormat').value = query.audio_format || '';
+            $('filterChannels').value = query.channels ? String(query.channels) : '';
+            $('filterDuration').value = '';
+            state.view = query.tag || query.ucs ? 'tag' : query.group ? 'group' : query.favorite ? 'fav' : 'folder';
+            state.filter = Object.fromEntries(Object.entries(query).filter(([key, value]) => key !== 'query' && value != null && value !== false)
+                .map(([key, value]) => [key === 'audio_format' ? 'format' : key, value]));
+            renderSortControls();
+            await Promise.all([loadItems(true), renderTree()]);
+        }
+    }
+
     let cleanupData;
     function formatDate(value) {
         const timestamp = Date.parse(value);
@@ -2433,6 +2481,7 @@
             });
             await settingsAssistantLoad;
         }
+        if (category === 'automation') await window.SoundBotAutomation.settings();
     }
 
     function openSettings() {
@@ -2849,7 +2898,7 @@
 
     window.SoundBotWorkspace = { $, state, api, desktop, playback, route, say, fmt, attempt, el, button, modal,
         confirm, syncTransport, stop, togglePlay, refreshAudition, switchWorkspace, select, locateLibraryItem, openDockEditor, closeDockEditor,
-        editorClip, miniCanvas, assetCover, scheduleMiniPeaks, cachedPeaks,
+        editorClip, miniCanvas, assetCover, scheduleMiniPeaks, cachedPeaks, switchLibrary, showAutomationPresentation,
         catalogKey, browseCatalog, setFilter, libraryName, folderKey, filenameCategoryLabel,
         bindAudioDrag, wholeDrag,
         get draggingAudio() { return Boolean(clipDrag); } };
@@ -2863,6 +2912,7 @@
             const option = el('option', format.name); option.value = ext.slice(1); $('filterFormat').append(option);
         }
         await loadLibraries(localStorage.getItem('soundbot-library') || 'default');
+        window.dispatchEvent(new Event('soundbot-ready'));
         attempt(askAboutDawDirectory);
         setInterval(() => {
             if (playback.active) syncTransport();

@@ -62,7 +62,13 @@
         file_not_found: '素材不存在',
         invalid_relocation: '请选择素材或来源目录的新位置',
         artwork_unavailable: '无法读取封面',
-        metadata_unavailable: '无法读取源文件信息'
+        metadata_unavailable: '无法读取源文件信息',
+        artifact_expired: '音频预览已过期，请重新生成',
+        presentation_expired: '音频预览已过期，请重新生成',
+        automation_unauthorized: '自动化访问已停用或授权已撤销',
+        library_unavailable: '音效库不存在',
+        invalid_directory: '请选择有效的工程素材目录',
+        source_changed: '源文件在渲染期间发生变化'
     });
 
     function describeError(error) {

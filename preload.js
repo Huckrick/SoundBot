@@ -119,6 +119,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.send('start-drag', deliveryId);
   },
   chooseDawDirectory: () => ipcRenderer.invoke('choose-daw-directory'),
+  automation: {
+    chooseDirectory: () => ipcRenderer.invoke('automation-directory'),
+    configuration: (clientId, copy = false) => ipcRenderer.invoke('automation-config', clientId, copy)
+  },
   restoreDawDirectory: () => ipcRenderer.invoke('restore-daw-directory'),
   onDeliveryError: (callback) => ipcRenderer.on('delivery-error', (_event, message) => {
     nativeAudioDrag = null;

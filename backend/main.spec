@@ -59,6 +59,7 @@ hiddenimports = []
 # 这些包含有 PyInstaller 无法自动发现的运行时数据文件
 _collect_all_packages = [
     'jieba',                 # 中文分词词典
+    'jsonschema_specifications',
 ]
 
 # 只需要收集子模块的包（纯 Python，PyInstaller 自动分析可能遗漏动态导入）
@@ -74,6 +75,10 @@ _collect_submodules_packages = [
     'anyio',
     'pedalboard',
     'mutagen',               # Metadata readers are selected by container type
+    'mcp',
+    'mcp_types',
+    'httpx2',
+    'httpcore2',
 ]
 
 for pkg in _collect_all_packages:
@@ -117,7 +122,9 @@ except Exception as e:
 
 for pkg in _collect_submodules_packages:
     try:
-        h = collect_submodules(pkg)
+        # CLI and HTTPX2 WebSocket extras are not used by the stdio bridge.
+        h = collect_submodules(pkg, filter=lambda name: not any(
+            name == extra or name.startswith(extra + '.') for extra in ('mcp.cli', 'httpx2.websockets')))
         hiddenimports += h
         print(f'[collect_submodules] {pkg}: {len(h)} imports')
     except Exception as e:
@@ -140,6 +147,11 @@ hiddenimports += [
     'core.vst',
     'pedalboard_native',
     'core.media_api',
+    'core.automation',
+    'core.automation_api',
+    'core.automation_models',
+    'core.automation_security',
+    'core.automation_mcp',
     'core.wwise',
     'core.scanner',
     'core.audio_service',

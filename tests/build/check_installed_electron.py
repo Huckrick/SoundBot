@@ -1125,6 +1125,35 @@ def _verify_installed_models(
     return manifest
 
 
+def _exercise_automation(client, directory: Path) -> dict:
+    directory.mkdir(parents=True, exist_ok=True)
+    return client.evaluate("""(async () => {
+        const w = window.SoundBotWorkspace;
+        const base = '/api/v1/automation/admin';
+        if (!w.state.library) throw new Error('Automation smoke requires a current library');
+        const grant = await w.api.post(base + '/clients', {
+            name: 'Installer MCP smoke', library_ids: [w.state.library.id], directories: [DIRECTORY]
+        });
+        try {
+            w.modal('ovSettings');
+            document.querySelector('[data-settings="automation"]').click();
+            await window.SoundBotAutomation.settings();
+            const card = [...document.querySelectorAll('.automation-client')].find(row =>
+                row.querySelector('strong')?.textContent === 'Installer MCP smoke');
+            if (!card) throw new Error('Authorized client was not rendered');
+            const config = await w.desktop.automation.configuration(grant.id);
+            if (!config.includes('--mcp-stdio') || !config.includes(grant.id) || /Bearer|token =/.test(config))
+                throw new Error('Invalid bundled MCP configuration');
+            const output = {settings: true, configuration: true, privateCredential: true};
+            await w.api.delete(base + '/clients/' + grant.id);
+            await window.SoundBotAutomation.settings();
+            if (document.querySelector('#automationClients').textContent.includes('Installer MCP smoke'))
+                throw new Error('Revoked client remains in settings');
+            return {...output, revoked: true};
+        } finally { w.modal('ovSettings', false); }
+    })()""".replace("DIRECTORY", json.dumps(str(directory))))
+
+
 def _stop_process_tree(process: subprocess.Popen) -> None:
     if process.poll() is not None:
         return
@@ -1299,6 +1328,7 @@ def main() -> int:
             if args.vst_fixture:
                 result["vst3"] = _exercise_vst(client, process.pid, args.vst_fixture)
             result["catalogMeter"] = _exercise_catalog_meter(client, fixture_root / "检索与响度", file_fixture)
+            result["automation"] = _exercise_automation(client, fixture_root / "MCP output 日本語")
             try:
                 client.evaluate(
                     "(async () => { await window.electronAPI.windowControl.close(); "

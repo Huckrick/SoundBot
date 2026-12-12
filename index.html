@@ -539,6 +539,17 @@ dialog::backdrop{background:var(--overlay)} dialog.modal{color:var(--tx1);margin
 #ovSettings .modal{width:min(720px,calc(100vw - 36px));max-height:calc(100vh - 64px);overflow:auto}
 #ovSettings .set-row{flex-wrap:wrap}
 .settings-group{border:0;margin:0 0 14px;min-inline-size:0}
+.automation-entry{display:flex;align-items:center;gap:12px;padding:7px 0}
+.automation-entry>span{flex:1;min-width:0;overflow-wrap:anywhere}
+.automation-libraries{display:flex;flex-wrap:wrap;gap:10px 18px;margin:10px 0}
+.automation-library{display:flex;align-items:center;gap:7px;max-width:100%;overflow-wrap:anywhere}
+.automation-client{padding:14px 0;border-bottom:1px solid var(--line)}
+.settings-content .automation-toggle{display:flex;align-items:center;gap:8px;color:var(--tx1)}
+#settings-automation input[type=checkbox]{accent-color:var(--tx1);width:14px;height:14px;flex:none}
+#settings-automation .set-row:has(button){display:flex;gap:10px;flex-wrap:wrap}
+.automation-path,.automation-config{overflow-wrap:anywhere;white-space:pre-wrap;user-select:text}
+.automation-config{font-size:11px;background:var(--bg0);padding:12px;border-radius:8px}
+#automationNotice[hidden]{display:none}
 .settings-group legend{font-size:12px;font-weight:650;color:var(--tx2);margin-bottom:6px}
 .assistant-settings{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:8px 12px;align-items:center}
 .assistant-settings input,.assistant-settings select{width:100%;min-width:0}
@@ -1081,6 +1092,7 @@ dialog::backdrop{background:var(--overlay)} dialog.modal{color:var(--tx1);margin
       <span class="v" id="volVal">80%</span>
     </div>
     <div class="job-tray" id="jobTray" hidden><button class="ghost-btn" id="btnJobs" aria-label="任务"><span id="jobName" aria-live="polite"></span><span id="jobCount"></span><progress id="jobProgress" aria-label="任务进度"></progress></button></div>
+    <button class="ghost-btn" id="automationNotice" hidden>在 SoundBot 中查看</button>
   </footer>
 </div>
 
@@ -1112,9 +1124,26 @@ dialog::backdrop{background:var(--overlay)} dialog.modal{color:var(--tx1);margin
         <button type="button" class="" data-settings="wwise" aria-pressed="false">中间件</button>
         <button type="button" class="" data-settings="vst" aria-pressed="false">第三方效果器</button>
         <button type="button" class="" data-settings="ai" aria-pressed="false">AI 助手</button>
+        <button type="button" data-settings="automation" aria-pressed="false">自动化与 MCP</button>
         <button type="button" class="" data-settings="about" aria-pressed="false">诊断与关于</button>
       </nav>
       <div class="settings-content">
+        <section class="settings-page hidden" id="settings-automation">
+          <fieldset class="settings-group">
+            <legend>自动化与 MCP</legend>
+            <p class="sub">先在本机检索初筛，再将少量真实音频交给接入客户端听辨；确认素材与区间后处理并导出。使用时需保持 SoundBot 开启。</p>
+            <div class="set-row"><label class="automation-toggle"><input type="checkbox" id="automationEnabled"><span>启用自动化访问</span></label></div>
+            <div class="set-row"><label for="automationClientName">客户端名称</label><input type="text" id="automationClientName" value="Codex" maxlength="80"></div>
+            <p class="sub">允许访问的音效库</p>
+            <div id="automationLibraries" class="automation-libraries"></div>
+            <p class="sub">允许导出的目录</p>
+            <div id="automationDirectories" class="automation-directories"></div>
+            <div class="set-row"><button class="ghost-btn" id="automationAddDirectory">添加导出目录</button><button class="pill-btn" id="automationCreate">授权客户端</button></div>
+            <p class="sub">默认每次检索 20 条，可继续翻页；试听每批最多 3 条，默认每条 6 秒，每个工作流默认 60 秒音频预算。</p>
+          </fieldset>
+          <fieldset class="settings-group"><legend>已授权客户端</legend><div id="automationClients"></div></fieldset>
+          <fieldset class="settings-group"><legend>在 SoundBot 中查看</legend><div id="automationReviews"></div></fieldset>
+        </section>
         <section class="settings-page" id="settings-general">
           <div class="set-row">
             <label>外观</label>
@@ -1327,6 +1356,7 @@ dialog::backdrop{background:var(--overlay)} dialog.modal{color:var(--tx1);margin
 <script src="./assets/renderer/waveform.js"></script>
 <script src="./assets/renderer/playback.js"></script>
 <script src="./assets/renderer/workspace.js"></script>
+<script src="./assets/renderer/automation.js"></script>
 <script src="./assets/renderer/equalizer.js"></script>
 <script src="./assets/renderer/effects.js"></script>
 <script src="./assets/renderer/timeline.js"></script>

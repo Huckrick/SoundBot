@@ -11,16 +11,10 @@ from fractions import Fraction
 import numpy as np
 
 from core.audio_service import _av
+from core.audio_contracts import EFFECT_PARAMETER_LIMITS as _RANGES
 
 
 _LOUDNESS_LOCK = threading.RLock()
-_RANGES = {
-    "normalize": {"target": (-24, -12), "peak": (-6, 0)},
-    "eq": {"low": (-12, 12), "high": (-12, 12)},
-    "compressor": {"threshold": (-48, 0), "ratio": (1, 12)},
-    "reverb": {"mix": (0, 100), "size": (0, 100), "damping": (0, 100), "width": (0, 100)},
-}
-
 EQ_FILTERS = {"bell": "equalizer", "low_shelf": "bass", "high_shelf": "treble",
               "low_cut": "highpass", "high_cut": "lowpass"}
 

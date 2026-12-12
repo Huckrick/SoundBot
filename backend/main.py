@@ -20,6 +20,10 @@
 if __name__ == "__main__":
     import sys
 
+    if sys.argv[1:2] == ["--mcp-stdio"]:
+        from core.automation_mcp import main as mcp_main
+
+        raise SystemExit(mcp_main(sys.argv[2:]))
     if sys.argv[1:2] == ["--vst-worker"]:
         from core.vst import worker_entry
 
@@ -150,6 +154,8 @@ async def lifespan(app: FastAPI):
     with get_db_manager().get_cursor() as cur:
         initialize(cur)
     await asyncio.to_thread(recover_managed_files)
+    from core.automation import get_service
+    await asyncio.to_thread(get_service().cleanup)
     threading.Thread(target=catalog.warm_search, name="soundbot-search-warmup", daemon=True).start()
     try:
         yield
@@ -158,6 +164,8 @@ async def lifespan(app: FastAPI):
         from core.middleware import disconnect
 
         await disconnect()
+        from core.automation import close_service
+        await asyncio.to_thread(close_service)
         reset_ai_chat_service()
         reset_db_manager()
         reset_ws_manager()
@@ -172,6 +180,10 @@ app = FastAPI(
 )
 
 app.include_router(media_router)
+from core.automation_api import router as automation_router, admin as automation_admin, INSTANCE_ID, INSTANCE_SECRET
+from core.automation import AutomationError
+app.include_router(automation_router)
+app.include_router(automation_admin)
 
 
 def _has_desktop_access(connection) -> bool:
@@ -186,11 +198,18 @@ def _has_desktop_access(connection) -> bool:
 async def authorize_desktop_request(request, call_next):
     if (request.method != "OPTIONS"
         and (request.method, request.url.path) != ("GET", "/api/v1/health")
+        and not (request.url.path.startswith("/api/v1/automation/")
+                 and not request.url.path.startswith("/api/v1/automation/admin"))
         and not _has_desktop_access(request)):
         return JSONResponse(status_code=403, content={
             "code": "desktop_required", "message": "此请求需要从 SoundBot 桌面发起"
         })
     return await call_next(request)
+
+
+@app.exception_handler(AutomationError)
+async def automation_error_handler(_request, exc):
+    return JSONResponse(status_code=exc.status, content=exc.payload)
 
 
 @app.exception_handler(SoundBotAPIError)
@@ -1789,6 +1808,8 @@ if __name__ == "__main__":
     if _port != config.PORT:
         print(f"[SoundBot] Port {config.PORT} busy, using port {_port}", flush=True)
     print(f"[SoundBot] BOUND_PORT={_port}", flush=True)
+    from core.automation_security import publish_instance
+    publish_instance(_port, INSTANCE_ID, INSTANCE_SECRET)
 
     # 必须传 app 对象而非字符串 "main:app"
     # 字符串形式会让 uvicorn 尝试 importlib.import_module("main")，

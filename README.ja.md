@@ -2,13 +2,32 @@
 
 <h1 align="center">SoundBot</h1>
 
-<p align="center"><strong>日本語</strong> · <a href="README.md">English</a> · <a href="https://github.com/Huckrick/SoundBot/releases/latest">最新安定版をダウンロード</a></p>
+<p align="center"><strong>日本語</strong> · <a href="README.md#简体中文">简体中文</a> · <a href="README.md#english">English</a> · <a href="https://github.com/Huckrick/SoundBot/releases/latest">公開済みリリース</a></p>
 
 SoundBot は、ゲームオーディオ制作向けの無料のオープンソースアプリです。ローカルの効果音を探して試聴し、波形を編集して、DAW やミドルウェアに渡すところまでを一つの画面で進められます。
 
 ![SoundBot の日本語ライブラリで、試聴中に内蔵パラメトリック EQ を調整](docs/images/library-ja-eq.jpg)
 
 内蔵 EQ の拡大エディター。試聴しながらスペクトラムを確認し、波形の再生位置と左右のレベルも見られます。
+
+## MCP の接続と音声の取り出し
+
+対象バージョンは **v2.0.0** です。[v2.0.0 の公式リリースページ](https://github.com/Huckrick/SoundBot/releases/tag/v2.0.0) でインストーラーとチェックサムを確認してください。リリースがまだ公開されていない場合は、対応するビルドの完了をお待ちください。
+
+SoundBot 2.0.0 では、ローカル検索で候補を絞った後、MCP で短い実音声を接続先の GPT-6.3 に渡し、音の内容と使用区間を確認してから WAV を出力します。SoundBot がモデルを内蔵・ダウンロードすることはなく、音声入力に対応するモデルは MCP クライアント側で選択します。
+
+1. SoundBot を開いたまま、**設定 → オートメーションと MCP** でクライアント名を入力し、読み取りを許可するライブラリと出力フォルダーを選んで許可します。
+2. **Codex の設定をコピー** から TOML を取得し、ローカルの MCP 設定に追加してクライアントを再接続します。実際の実行ファイルのパス、`--mcp-stdio --client-id …` とユーザーデータの環境変数が含まれます。トークンはコピーされません。
+3. ほかのローカルクライアントでは **STDIO / ローカルコマンド** を選び、同じ `command`、`args`、`env` を設定します。SoundBot の HTTP アドレスは REST API で、MCP の HTTP 接続先ではありません。[設定例](docs/automation.md#connect-other-local-clients)
+4. `get_context` → `search_sounds` → `get_audio_previews` → GPT-6.3 による試聴と素材・区間の選択 → `render_mix` → `get_job` → `export_audio` → `get_job` の順で進めます。最後のジョブが `completed` になったとき、`result.path` に完成した WAV のパスが返ります。
+
+最初は最大 3 件、各 6 秒の候補音声で確認します。追加で聴く前に検索条件を絞ってください。ファイル名やメタデータ、波形だけでは音の一致を確認できません。クライアントやモデルが実音声を受け取れない場合は制限を伝え、試聴を黙って省略しないでください。
+
+音声全体を取り出す場合は、クリップを一つ使い、`offset=0`、`duration=元の長さ` を指定します。サンプルレートとモノラル／ステレオのチャンネル数を引き継ぎ、ゲインやフェード、エフェクトは既定値のままにします。部分的に取り出すときは開始位置と長さを指定してください。検索は既定で 1 ページ 20 件ですが、`next_cursor` と同じ `workflow_id` で続きを取得できます。
+
+完成した WAV は DAW やローカルアプリで利用できます。オンラインサービスに渡す場合は、接続したローカルクライアントのアップロード機能を使います。ローカルパスは公開 URL ではなく、SoundBot 自体が自動でアップロードすることはありません。`get_audio_previews` が音声確認を担当し、`show_in_soundbot` でアプリ内に確認用の操作を表示できます。今回のリリース準備では、特定モデルの試聴ベンチマークは行いません。
+
+書き出しはモノラル／ステレオの 16/24-bit WAV に対応し、1 ミックスあたり最大 10 分、推定 256 MiB です。長い素材は分割してください。元音声は変更せず、新しいファイルを出力します。外部 VST とミドルウェアへの書き戻しは、引き続きアプリ内のワークスペースで操作します。[ツール引数、権限、制限とトラブルシューティング](docs/automation.md)
 
 ## ダウンロードとインストール
 

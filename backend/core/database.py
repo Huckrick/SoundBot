@@ -50,7 +50,7 @@ from datetime import datetime
 
 logger = None  # 延迟初始化
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 ARTIFACT_KINDS = ("waveform", "audio_vector", "text_vector")
 ARTIFACT_STATES = ("pending", "processing", "ready", "failed", "stale")
 SAFE_PROJECT_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
@@ -493,6 +493,8 @@ class DatabaseManager:
                 migrate_filename_categories(cursor)
                 migrate_tag_folders(cursor)
                 migrate_folder_exclusions(cursor)
+                from core.automation import migrate as migrate_automation
+                migrate_automation(cursor)
                 integrity = cursor.execute("PRAGMA quick_check").fetchone()
                 if not integrity or integrity[0] != "ok":
                     raise sqlite3.DatabaseError(
@@ -555,6 +557,11 @@ class DatabaseManager:
                         if not cursor.connection.in_transaction:
                             cursor.execute("BEGIN IMMEDIATE")
                         migrate_folder_exclusions(cursor)
+                    if current_version < 9:
+                        from core.automation import migrate as migrate_automation
+                        if not cursor.connection.in_transaction:
+                            cursor.execute("BEGIN IMMEDIATE")
+                        migrate_automation(cursor)
                     schema_version_pending = True
 
             # A process can stop between claiming an artifact/job and recording

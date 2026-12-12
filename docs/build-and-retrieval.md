@@ -39,6 +39,10 @@ macOS 待审构建默认使用本地临时签名。使用正式签名时，在�
 
 ## 当前关键词检索与研发方向 / Current keyword search and future work
 
+v2.0.0 的默认 MCP 工作流为「本机关键词初筛 → 6.3 经 MCP 听辨真实短音频 → 确定素材与区间 → 渲染并导出」。模型由接入客户端调用，SoundBot 不下载或运行模型。此次发版不执行模型专项听辨测试；既有自动构建仍核对冻结后端、MCP 通讯、授权及撤销。Windows 的私有凭据依赖已锁定的 pywin32。[接入与限制](automation.md)
+
+v2.0.0's default MCP workflow is local keyword filtering, real short audio for GPT-6.3 in the connected client to verify, then source-region selection, rendering and scoped export. SoundBot does not download or run the model. Model-specific listening benchmarks are excluded from this release's checks; the native build still checks the frozen backend, MCP communication, grants and revocation. Windows credentials use pinned pywin32 ACL support. [Setup and limits](automation.md)
+
 当前稳定版在选定的音效库内执行离线关键词检索。向量索引和语义音频检索属于后续研发方向。向量索引可单独维护，按库、素材 UUID、内容指纹和模型版本管理派生数据。
 
 本地助手沿用独立的对话接口。模型输出只表达检索意图，应用校验关键词与筛选条件后执行搜索。用分语种的查询集分别评估关键词、向量和混合检索，再决定默认策略。

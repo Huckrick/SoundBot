@@ -5,7 +5,7 @@
  * 前后端一体化打包，无需单独安装 Python 环境
  */
 
-const { app, BrowserWindow, Menu, ipcMain, dialog, protocol, shell, safeStorage, session, nativeImage } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, dialog, protocol, shell, safeStorage, session, nativeImage, clipboard } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { spawn } = require('child_process');
@@ -1497,6 +1497,19 @@ function setupIpcHandlers() {
   });
 
   ipcMain.handle('get-runtime-config', () => getRuntimeConfig());
+  ipcMain.handle('automation-config', async (event, clientId, copy = false) => {
+    if (event.sender !== mainWindow?.webContents || !/^[a-f0-9]{32}$/.test(clientId)) throw new Error('窗口不可用');
+    const executable = getBackendExecutable();
+    if (!executable) throw new Error('后端服务不可用');
+    const text = `[mcp_servers.soundbot]\ncommand = ${JSON.stringify(executable)}\nargs = ${JSON.stringify(['--mcp-stdio', '--client-id', clientId])}\n\n[mcp_servers.soundbot.env]\nSOUNDBOT_USER_DATA_DIR = ${JSON.stringify(app.getPath('userData'))}\n`;
+    if (copy) clipboard.writeText(text);
+    return text;
+  });
+  ipcMain.handle('automation-directory', async event => {
+    if (event.sender !== mainWindow?.webContents) throw new Error('窗口不可用');
+    const choice = await showOwnedOpenDialog(event, { properties: ['openDirectory'] });
+    return choice.canceled ? null : choice.filePaths[0] || null;
+  });
   ipcMain.handle('open-credit-link', (event, id) => {
     if (event.sender !== mainWindow?.webContents || typeof id !== 'string' || !Object.hasOwn(creditLinks, id)) return;
     return shell.openExternal(creditLinks[id]);

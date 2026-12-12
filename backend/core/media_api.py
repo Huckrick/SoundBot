@@ -23,20 +23,9 @@ from core.audio_service import AudioServiceError, get_audio_service
 from core.database import get_db_manager
 from core.editing import Clip, Track, mix, pcm_bytes, read_region, tail_budget, wave_stream
 from core.effects import EQBand, Effect, analyze, validate_effect
+from core.audio_contracts import Curve, EQBandRequest, Gain, PanPosition, PanValue, Time
 
 router = APIRouter(prefix="/api/v1")
-Time = Annotated[float, Field(ge=0, le=86400, allow_inf_nan=False)]
-Gain = Annotated[float, Field(ge=-96, le=24, allow_inf_nan=False)]
-
-
-class EQBandRequest(BaseModel):
-    shape: Literal["bell", "low_shelf", "high_shelf", "low_cut", "high_cut"]
-    frequency: Annotated[float, Field(ge=20, le=20000)]
-    gain: Annotated[float, Field(ge=-24, le=24)] = 0
-    q: Annotated[float, Field(ge=0.1, le=18)] = 0.707
-    enabled: bool = True
-
-
 class EffectRequest(BaseModel):
     kind: Literal["normalize", "eq", "compressor", "reverb", "vst3"]
     values: dict[str, Annotated[float, Field(allow_inf_nan=False)]] = Field(default_factory=dict, max_length=128)
@@ -44,11 +33,6 @@ class EffectRequest(BaseModel):
     plugin_state: str | None = Field(default=None, max_length=vst.MAX_STATE_TOKEN)
     plugin_instance: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
     bands: list[EQBandRequest] = Field(default_factory=list, max_length=8)
-
-
-Curve = Literal["linear", "equal_power", "ease_in", "ease_out", "smooth"]
-PanPosition = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
-PanValue = Annotated[float, Field(ge=-1, le=1, allow_inf_nan=False)]
 
 
 class ClipRequest(BaseModel):

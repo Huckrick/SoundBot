@@ -8,7 +8,8 @@
 | File access / 文件访问 | Read selected files and source directories. Write only to app data or an explicit delivery target. A macOS Files and Folders prompt can apply to a protected folder the user selects. / 读取用户选中的文件和来源目录。写入应用数据或用户明确选择的交付位置。选中受保护目录时，macOS 可能提示授权该目录。 |
 | System credentials / 系统凭据 | Only explicit assistant actions can access the OS credential store. SoundBot asks for a service API key in the assistant settings. System passwords belong only in verified system dialogs. / 只有主动操作助手时才访问系统凭据存储。应用只在助手设置中接收服务 API 密钥。系统密码只应输入经过核实的系统对话框。 |
 | Native code / 本机代码 | Loading a user-selected VST3 requires confirmation. The plug-in runs with the user's rights inside a worker that communicates over an inherited pipe. The macOS signing check restricts the legacy executable-memory entitlement to `soundbot-vst-worker`. / 加载用户选择的 VST3 前需要确认。插件在独立工作进程内以当前用户身份运行，通过继承的管道通信。macOS 打包检查仅向 `soundbot-vst-worker` 授予旧版可执行内存权限。 |
-| Network / 网络 | The desktop API listens on loopback and protects data routes with a per-launch credential. Core search and playback use local data. Only a user-configured assistant makes a service request when used. / 桌面 API 监听本机回环地址，数据接口由本次启动凭据保护。基础搜索和播放使用本机数据。使用已配置的助手时才向对应服务发请求。 |
+| Network / 网络 | The desktop API listens on loopback with a per-launch credential. MCP clients use separate scoped credentials. Search and rendering stay local; a connected client may forward requested metadata or audio through its own services or upload tools. / 桌面 API 监听本机回环地址，使用本次启动凭据；MCP 客户端使用独立的范围授权。搜索与渲染在本机完成，接入客户端可能通过自己的服务或上传工具转发所请求的元数据及音频。 |
+| MCP / 自动化 | Grants are created and revoked in the app. The default workflow filters locally, sends short native audio for the client's model to verify, then exports new WAVs to approved folders. The app does not request an administrator password for this setup. / 在应用中创建或撤销授权，先本机筛选，再向接入模型提供真实短音频听辨，确认后向授权目录导出新 WAV，此流程不要求管理员密码。 |
 
 Default data directories are `~/Library/Application Support/SoundBot` on macOS and `%APPDATA%\SoundBot` on Windows. Back up the library database and its backups before changing versions. Original audio, delivered DAW media, and Wwise source backups should be kept according to their project requirements.
 
@@ -19,6 +20,8 @@ Filename categories and tag folders upgrade the library to schema v7. To return 
 文件名分类和标签夹会将音效库升级到数据库架构 v7。若从 v5 升级后要退回 v1.0.8，先退出 SoundBot，保留当前数据库，再将 `db/soundbot.db.pre-v5-to-v7.bak` 恢复为 `db/soundbot.db`，之后打开旧版。快照记录的是升级前的音效库状态。从 v6 测试版升级会生成 `pre-v6-to-v7.bak` 快照。
 
 Directory exclusions use schema v8. An upgrade from schema v7 creates `db/soundbot.db.pre-v7-to-v8.bak`. / 文件夹排除规则采用数据库架构 v8，从 v7 升级前会保存 `db/soundbot.db.pre-v7-to-v8.bak`。
+
+SoundBot 2.0.0 adds automation grants, workflows and artifact records in schema v9. An upgrade from schema v8 creates `db/soundbot.db.pre-v8-to-v9.bak`; earlier schemas receive their corresponding `pre-v<old>-to-v9.bak` snapshot. To downgrade, quit the app, preserve the current database and restore the snapshot appropriate to the older app. Audio originals and delivered WAVs remain in their original locations. / SoundBot 2.0.0 将授权、工作流和缓存记录加入架构 v9。从 v8 升级前生成 `db/soundbot.db.pre-v8-to-v9.bak`，更早架构则生成对应的 `pre-v<旧版本>-to-v9.bak`。回退时先退出应用，保存当前数据库，再恢复适合旧版的升级前快照。音频原件与已交付 WAV 保持原位置。
 
 ## Advisory triage / 依赖告警
 
