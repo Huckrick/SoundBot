@@ -42,6 +42,7 @@ import hashlib
 import math
 import re
 import uuid
+import weakref
 from pathlib import Path
 from typing import List, Optional, Dict, Any, Iterable, Tuple
 from contextlib import contextmanager
@@ -371,6 +372,10 @@ class AudioFileRecord:
         return result
 
 
+class _TrackedConnection(sqlite3.Connection):
+    """Allow weak tracking of connections without retaining finished threads."""
+
+
 class DatabaseManager:
     """SQLite 数据库管理器（线程安全）"""
 
@@ -385,20 +390,31 @@ class DatabaseManager:
         # A thread-local must belong to this manager instance. A class-level
         # local could reuse a connection from a different project/database.
         self._local = threading.local()
+        self._connection_lock = threading.RLock()
+        self._connections = weakref.WeakSet()
+        self._closed = False
         Path(db_path).parent.mkdir(parents=True, exist_ok=True)
         self._init_db()
         _get_logger().info(f"DatabaseManager 初始化完成: {db_path}")
 
     def _get_connection(self) -> sqlite3.Connection:
         """获取线程局部的数据库连接"""
+        with self._connection_lock:
+            if self._closed:
+                raise RuntimeError("Database manager is closed")
+            return self._get_thread_connection()
+
+    def _get_thread_connection(self) -> sqlite3.Connection:
         conn = getattr(self._local, 'conn', None)
         if conn is None:
             try:
                 conn = sqlite3.connect(
                     self.db_path,
                     check_same_thread=False,
-                    timeout=30.0
+                    timeout=30.0,
+                    factory=_TrackedConnection,
                 )
+                self._connections.add(conn)
                 conn.row_factory = sqlite3.Row
                 from core.catalog import configure_connection
                 configure_connection(conn)
@@ -411,6 +427,17 @@ class DatabaseManager:
                 self._repair_database()
                 raise
         return conn
+
+    def close(self) -> None:
+        """Release every thread's SQLite handle after request and worker shutdown."""
+        with self._connection_lock:
+            if self._closed:
+                return
+            self._closed = True
+            for connection in list(self._connections):
+                connection.close()
+            self._connections.clear()
+            self._local.conn = None
 
     def _repair_database(self):
         """Run a read-only integrity diagnostic; never delete WAL/SHM files."""
@@ -2639,13 +2666,7 @@ def reset_db_manager() -> None:
     """重置数据库管理器（用于关闭或重新初始化）"""
     global _db_manager
     if _db_manager is not None:
-        # 关闭连接
-        if hasattr(_db_manager._local, 'conn') and _db_manager._local.conn:
-            try:
-                _db_manager._local.conn.close()
-            except Exception:
-                pass
-        _db_manager._local.conn = None
+        _db_manager.close()
     _db_manager = None
 
 

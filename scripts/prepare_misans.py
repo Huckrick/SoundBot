@@ -4,7 +4,9 @@ import argparse
 import hashlib
 import shutil
 import tempfile
+import time
 from pathlib import Path, PurePosixPath
+from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 from zipfile import ZipFile
 
@@ -30,6 +32,25 @@ def matches(path: Path, expected: str) -> bool:
         return hashlib.file_digest(stream, "sha256").hexdigest() == expected
 
 
+def download_archive(url: str, target: Path) -> None:
+    """Retry transient upstream failures without accepting a partial archive."""
+    for attempt in range(4):
+        try:
+            with urlopen(url, timeout=120) as response, target.open("wb") as out:
+                shutil.copyfileobj(response, out)
+            return
+        except (OSError, URLError) as error:
+            target.unlink(missing_ok=True)
+            transient = (error.code in {408, 429, 500, 502, 503, 504}
+                         if isinstance(error, HTTPError)
+                         else isinstance(error, (URLError, TimeoutError, ConnectionError)))
+            if not transient or attempt == 3:
+                raise
+            delay = 2 ** (attempt + 1)
+            print(f"Font download interrupted; retrying in {delay}s ({attempt + 2}/4).", flush=True)
+            time.sleep(delay)
+
+
 def prepare(archive_dir: Path | None, download: bool) -> None:
     if not matches(LICENSE, LICENSE_SHA256):
         raise ValueError(f"Missing or modified Xiaomi license: {LICENSE}")
@@ -47,8 +68,7 @@ def prepare(archive_dir: Path | None, download: bool) -> None:
             if download:
                 archive_path = staging_dir / archive
                 print(f"Downloading {archive} from Xiaomi", flush=True)
-                with urlopen(BASE_URL + archive, timeout=120) as response, archive_path.open("wb") as out:
-                    shutil.copyfileobj(response, out)
+                download_archive(BASE_URL + archive, archive_path)
             else:
                 archive_path = archive_dir / archive
             with ZipFile(archive_path) as source:

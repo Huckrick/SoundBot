@@ -8,6 +8,7 @@ import io
 import json
 import math
 import os
+import sqlite3
 import socket
 import struct
 import sys
@@ -28,7 +29,7 @@ from core import automation, catalog, delivery
 from core.automation_api import INSTANCE_ID, INSTANCE_SECRET
 from core.automation_models import PreviewRequest
 from core.automation_security import credential_path, publish_instance, read_private
-from core.database import AudioFileRecord, get_db_manager, reset_db_manager
+from core.database import AudioFileRecord, DatabaseManager, get_db_manager, reset_db_manager
 
 
 def tone(path, channels=1):
@@ -68,6 +69,27 @@ class AutomationTests(unittest.TestCase):
         token = read_private(credential_path(self.client_id))["token"]
         self.headers = {"Authorization": f"Bearer {token}"}
         self.workflow = self.post("/search", {"library_id": "default"})["workflow_id"]
+
+    def test_database_shutdown_closes_connections_from_all_threads(self):
+        database_path = self.root / "connection-lifecycle.db"
+        manager = DatabaseManager(str(database_path))
+        self.addCleanup(manager.close)
+        connections = [manager._get_connection()]
+        workers = [threading.Thread(target=lambda: connections.append(manager._get_connection()))
+                   for _ in range(3)]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join()
+        self.assertEqual(len({id(connection) for connection in connections}), 4)
+        manager.close()
+        manager.close()
+        for connection in connections:
+            with self.assertRaises(sqlite3.ProgrammingError):
+                connection.execute("SELECT 1")
+        with self.assertRaises(RuntimeError):
+            manager._get_connection()
+        database_path.unlink()
 
     def post(self, path, payload, status=200):
         response = self.client.post("/api/v1/automation" + path, json=payload, headers=self.headers)

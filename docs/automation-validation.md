@@ -65,6 +65,16 @@ The local build Python has an extra CA-file requirement. That runtime's own CA f
 
 ## Existing optional developer checks / 既有开发检查
 
+### First remote build and corrective checks / 首次远端构建与修正检查
+
+The first v2.0.0 source validation passed. Native packaging stopped before publication: macOS received HTTP 504 from Xiaomi's font download server; Windows completed the automation assertions but failed while removing test directories because SQLite handles opened on other threads were still live. The corrective change closes tracked connections after worker shutdown and adds bounded retries for transient official-font download failures. It retains checksum/license verification and all native build gates.
+
+首次 v2.0.0 源码验证通过，但安装包尚未发布：macOS 被小米字体服务器的 HTTP 504 中断；Windows 的自动化断言完成后，清理测试目录时因其他线程的 SQLite 连接尚未关闭而失败。修正采用退出时统一释放连接、字体临时下载错误限次重试，保留字体及许可校验和既有构建门禁。
+
+Corrective checks on isolated synthetic fixtures: 13 automation/MCP tests, 16 database tests and 3 font-download tests passed. No AI model was invoked. Windows and macOS installer results still require a successful remote rebuild.
+
+修正后在隔离的合成素材环境中通过 13 项自动化/MCP、16 项数据库和 3 项字体下载检查，未调用 AI 模型。两平台安装包仍需以修正后的远端构建结果为准。
+
 Install the pinned backend runtime/build requirements, then run:
 
 ```bash

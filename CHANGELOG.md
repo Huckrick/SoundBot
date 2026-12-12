@@ -18,6 +18,8 @@ Release history for SoundBot. Download current Windows and macOS installers from
 
 - Bundle the pinned official MCP Python SDK and current-user credential ACL support on Windows; clients launch the installed backend without a separate Python or model installation. / 打包固定版本的官方 MCP Python SDK 和 Windows 当前用户凭据访问控制，客户端直接启动安装包后端，无需另装 Python 或模型。
 - Back up SQLite before the transactional schema v9 migration. Preserve existing library UUIDs, source paths, tags, folder exclusions and keyword indexes. / 数据库升级到架构 v9 前先备份，以事务迁移，并保留既有素材 UUID、来源路径、标签、目录排除项和关键词索引。
+- Release SQLite handles opened by all backend threads at shutdown, including automation workers, so Windows can release the database file cleanly. / 后端退出时释放各线程（含自动化工作线程）的 SQLite 连接，避免 Windows 数据库文件持续被占用。
+- Retry temporary failures when downloading the original MiSans archives; keep the pinned font and license verification required. / 下载 MiSans 官方字体时重试临时网络故障，继续强制校验字体与许可原文。
 
 ## [1.1.1] - 2026-12-06
 
