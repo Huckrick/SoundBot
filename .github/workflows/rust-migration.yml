@@ -43,7 +43,13 @@ jobs:
           if [[ "$RUNNER_OS" == "Windows" ]]; then
             export SOUNDBOT_SQLITE_DLL="$(python -c 'import sys; from pathlib import Path; print(Path(sys.base_prefix) / "DLLs" / "sqlite3.dll")')"
           fi
-          cargo +stable test --locked --manifest-path rust-backend/Cargo.toml
+          if ! cargo +stable test --locked --manifest-path rust-backend/Cargo.toml; then
+            if [[ "$RUNNER_OS" == "Windows" ]]; then
+              # Keep the original failure and identify the test if the process crashed.
+              cargo +stable test --locked --manifest-path rust-backend/Cargo.toml -- --test-threads=1 --nocapture
+            fi
+            exit 1
+          fi
           python -m pip install --only-binary=av -r backend/requirements.txt
       - name: Verify snapshot, live catalog, PCM and existing backend contracts
         shell: bash

@@ -6,6 +6,7 @@ import asyncio
 import base64
 import io
 import json
+import math
 import os
 from pathlib import Path
 import sqlite3
@@ -473,6 +474,16 @@ def check_shared_worker(executable, database, assets, source):
             assert rust_worker.verify() == rust_worker.PROTOCOL
             with patch.object(db, "get_cursor", side_effect=AssertionError("Rust catalog fell back")):
                 for index, (migrated, original) in enumerate(zip(pages(db), expected, strict=True)):
+                    # The system and Python SQLite builds can differ by one ULP for BM25.
+                    for actual_row, expected_row in zip(migrated["files"], original["files"], strict=True):
+                        score = expected_row["rank"]
+                        if score is not None:
+                            assert abs(actual_row["rank"] - score) <= math.ulp(score)
+                            actual_row["rank"] = score
+                    cursor = original["next_cursor"]
+                    if cursor and isinstance(cursor[0], float):
+                        assert abs(migrated["next_cursor"][0] - cursor[0]) <= math.ulp(cursor[0])
+                        migrated["next_cursor"][0] = cursor[0]
                     assert migrated == original, (index, migrated, original)
                 assert catalog.list_items(db, "default", favorite=True, tag="new", file_id=asset) == expected_filtered
                 assert catalog.sources(db, "default") == sources
