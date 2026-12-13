@@ -105,7 +105,7 @@ def get_chroma_db_path(project_id: str = "default") -> Path:
 # ==================== 项目基础配置 ====================
 
 APP_NAME = "SoundBot"
-APP_VERSION = "2.0.0"
+APP_VERSION = "2.0.1"
 DEBUG = os.getenv("DEBUG", "false").lower() == "true"
 
 # ==================== 服务器配置 ====================
@@ -206,32 +206,34 @@ ENABLE_MODEL_PRELOAD = os.getenv("ENABLE_MODEL_PRELOAD", "true").lower() == "tru
 
 # ==================== 音频能力配置 ====================
 
+def load_shared_manifest(filename: str):
+    directories = (
+        Path(__file__).resolve().parent.parent,
+        Path(getattr(sys, '_MEIPASS', get_executable_dir())),
+    )
+    for directory in directories:
+        manifest_path = directory / 'config' / filename
+        if manifest_path.is_file():
+            return json.loads(manifest_path.read_text(encoding='utf-8'))
+    raise RuntimeError(f'缺少 config/{filename}')
+
+
 def _load_audio_capabilities() -> dict:
     """Load the one format manifest shared by Python and Electron."""
-    candidates = [
-        Path(__file__).resolve().parent.parent / 'config' / 'audio_capabilities.json',
-        Path(getattr(sys, '_MEIPASS', get_executable_dir()))
-        / 'config'
-        / 'audio_capabilities.json',
-    ]
-    for manifest_path in candidates:
-        if not manifest_path.is_file():
-            continue
-        payload = json.loads(manifest_path.read_text(encoding='utf-8'))
-        formats = payload.get('formats') if isinstance(payload, dict) else None
-        if not isinstance(formats, dict) or not formats:
-            raise RuntimeError(f'音频能力表无效: {manifest_path}')
-        for extension, capability in formats.items():
-            if (
-                not isinstance(extension, str)
-                or not extension.startswith('.')
-                or not isinstance(capability, dict)
-                or not isinstance(capability.get('mime_type'), str)
-                or not isinstance(capability.get('requires_playback_transcode'), bool)
-            ):
-                raise RuntimeError(f'音频能力条目无效: {extension!r}')
-        return formats
-    raise RuntimeError('缺少 config/audio_capabilities.json')
+    payload = load_shared_manifest('audio_capabilities.json')
+    formats = payload.get('formats') if isinstance(payload, dict) else None
+    if not isinstance(formats, dict) or not formats:
+        raise RuntimeError('音频能力表无效: config/audio_capabilities.json')
+    for extension, capability in formats.items():
+        if (
+            not isinstance(extension, str)
+            or not extension.startswith('.')
+            or not isinstance(capability, dict)
+            or not isinstance(capability.get('mime_type'), str)
+            or not isinstance(capability.get('requires_playback_transcode'), bool)
+        ):
+            raise RuntimeError(f'音频能力条目无效: {extension!r}')
+    return formats
 
 
 AUDIO_FORMAT_CAPABILITIES = _load_audio_capabilities()

@@ -8,10 +8,9 @@
   <style>
     :root {
       color-scheme: dark;
-      --bg-primary: #0a0a0a;
-      --bg-secondary: #141414;
-      --border-color: #262626;
-      --text-primary: #e5e5e5;
+      --bg-primary: #050505;
+      --border-color: rgba(255, 255, 255, 0.11);
+      --text-primary: #f2f2f2;
       --text-secondary: #a3a3a3;
       font-family: var(--font);
     }
@@ -27,19 +26,27 @@
       justify-content: center;
       overflow: hidden;
       color: var(--text-primary);
-      background: var(--bg-primary);
+      background:
+        radial-gradient(ellipse 80% 55% at 50% 0%, rgba(255, 255, 255, 0.065), transparent 60%),
+        var(--bg-primary);
       user-select: none;
       -webkit-app-region: drag;
     }
 
     main {
-      width: calc(100% - 24px);
+      position: relative;
+      width: calc(100% - 20px);
       padding: 28px;
       text-align: center;
-      background: var(--bg-secondary);
+      background:
+        radial-gradient(90% 50% at 15% -15%, rgba(255, 255, 255, 0.06) 0%, transparent 60%),
+        linear-gradient(168deg, rgba(22, 22, 24, 0.92), rgba(11, 11, 13, 0.96));
       border: 1px solid var(--border-color);
-      border-radius: 12px;
-      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+      border-radius: 20px;
+      box-shadow:
+        0 24px 64px rgba(0, 0, 0, 0.62),
+        inset 0 1px 0 rgba(255, 255, 255, 0.18),
+        inset 0 -1px 0 rgba(0, 0, 0, 0.50);
     }
 
     .brand {
@@ -48,30 +55,30 @@
       justify-content: center;
       gap: 9px;
       font-size: 22px;
-      font-weight: 650;
+      font-weight: 680;
       letter-spacing: -0.02em;
     }
 
     .status {
       margin-top: 14px;
-      font-size: 14px;
-      font-weight: 500;
+      font-size: 13.5px;
+      font-weight: 540;
     }
 
     .progress {
       min-height: 18px;
       margin-top: 6px;
       color: var(--text-secondary);
-      font-size: 12px;
+      font-size: 11.5px;
       line-height: 18px;
     }
 
     .indicator {
-      width: 112px;
-      height: 3px;
+      width: 124px;
+      height: 4px;
       margin: 22px auto 0;
       overflow: hidden;
-      background: var(--border-color);
+      background: rgba(255, 255, 255, 0.08);
       border-radius: 999px;
     }
 
@@ -102,17 +109,19 @@
     .action-button {
       padding: 7px 18px;
       color: var(--text-primary);
-      background: transparent;
-      border: 1px solid var(--border-color);
-      border-radius: 7px;
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.03));
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 10px;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
       font: inherit;
       font-size: 12px;
+      font-weight: 550;
       text-decoration: none;
       cursor: pointer;
       -webkit-app-region: no-drag;
     }
 
-    .action-button:hover { background: rgba(255, 255, 255, 0.06); }
+    .action-button:hover { background: rgba(255, 255, 255, 0.12); }
     body.error .actions { display: flex; }
 
     @keyframes loading {

@@ -634,7 +634,7 @@ def _renderer_smoke_expression(
     await until(() => document.getElementById('middlewareSettingsHost').value === host && !hostSelector.disabled,
       `middleware host ${{host}}`);
     const exportLabel = SoundBotI18n.t(host === 'wwise' ? '渲染并导回 Wwise'
-      : host === 'audivren' ? '交付到 Audivren' : '渲染新 WAV');
+      : host === 'audivren' ? '交付到 AudioMesh' : '渲染新 WAV');
     if (document.getElementById('btnExportWwise').textContent !== exportLabel) {{
       throw new Error(`incorrect delivery mode for ${{host}}`);
     }}

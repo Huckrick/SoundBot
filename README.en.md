@@ -1,58 +1,75 @@
-# SoundBot
+<p align="center"><img src="assets/soundbot.svg" alt="SoundBot logo" width="112"></p>
+<h1 align="center">SoundBot</h1>
+<p align="center"><strong>A local sound library, multitrack editor, and middleware workspace for game audio.</strong><br>Find sounds on disk, audition and edit them, then send a rendered WAV to a DAW or game audio project.</p>
+<p align="center"><a href="https://github.com/Huckrick/SoundBot/releases/latest">Latest stable installers</a> · <a href="docs/middleware.md#english">Middleware</a> · <a href="docs/automation.md">Automation &amp; MCP</a> · <a href="CHANGELOG.md">Changelog</a> · <a href="LICENSE">GPL-3.0-or-later</a></p>
 
-[日本語](README.ja.md) · [简体中文](README.md#简体中文) · [English](README.md#english)
+![SoundBot's library with indexed demo audio, waveform audition, and delivery controls](docs/images/rust-library.png)
 
-Huckrick’s free, open-source sound library manager for game audio, with offline keyword search, waveform editing, Wwise writeback, and WAV export.
+## Downloads and the Rust transition
 
-The current source version is **v2.0.0 (stable)**. The latest stable release lists the published Windows and macOS installers and their SHA-256 checksums. [Download the latest stable release](https://github.com/Huckrick/SoundBot/releases/latest) · [Historical releases](docs/release-history.md)
+The current source version is **v2.0.1 (prerelease)**.
 
-Find this version's installers and checksums on the [v2.0.0 release page](https://github.com/Huckrick/SoundBot/releases/tag/v2.0.0). If the release is not public yet, its build is still being prepared; published release assets are the authority for download availability.
+v2.0.1 is the Rust migration candidate. The desktop renderer still runs in Electron, and the standalone Rust package uses a separate application ID and profile. The Windows x64 and macOS Apple silicon installers on the stable release page use the previously released backend. Stable Rust installers require validated native dependency bundles and the installed-app acceptance matrix. [Stable releases](https://github.com/Huckrick/SoundBot/releases) · [Rust migration status](MIGRATION_STATUS.md)
 
-SoundBot is a local sound library, waveform editor, and middleware workspace for macOS Apple Silicon and Windows x64. The main README covers installation, workflow, permissions, and troubleshooting in English. [English user guide](README.md) · [Changelog](CHANGELOG.md)
+## What changed in v2.0.1
 
-The interface supports Simplified Chinese, Traditional Chinese, Japanese, English, Brazilian Portuguese, and Spanish. Change the language in **Settings → General → Language**. [Interface language details](README.md#interface-languages)
+- **A native backend for the desktop, audio and automation workflows.** The Rust service owns the library database and import jobs, streams previews, reads metadata, renders mixes, exports WAV, and serves the MCP helper and host integrations. The standalone candidate has no bundled CPython runtime. Python still runs comparison tests and the stable build path.
+- **Search and migration.** SQLite WAL and FTS5 back local search, with UCS categories, Unicode normalization, and Chinese single-character and bigram indexes. Library upgrades preserve source paths and IDs and back up the database. Use a copy of a production library for Rust candidate testing.
+- **Native media and effects.** FFmpeg 8 libraries handle decoding, resampling, and loudness filters. Rust handles waveform and metadata processing, PCM WAV export, and timeline mix processing. VST3 effects run in an isolated worker, with macOS AppKit and Windows Win32 adapters for plugin windows.
+- **AudioMesh delivery.** AAPI connects to the current Studio project. Choose a WorkUnit, add clips to a new asset draft, or open an existing asset on the Original source track. Delivery shows the resulting asset in Studio and can be undone there.
+- **Local automation.** The Rust MCP helper reuses the desktop's search, audio preview, render and export services. Grant access only to selected libraries and output folders, and review or revoke clients in Settings.
 
-## Library management
+## Find and edit audio
 
-Import files or source folders in place. Look up audio by filename, description, tags, or UCS category and narrow the results by folder, format, length, or channel count. Use groups and favorites for project selections, and use the inspector to check audio properties, file tags, and artwork. Right-click **Remove folder** to hide a shared folder entry or unimport an exclusive folder. The original media stays on disk. In **Settings → Library management**, restore hidden entries, check or relocate sources, refresh metadata, or rebuild the current keyword index. [Full library guide](README.md#manage-a-sound-library)
+1. Import files or folders. SoundBot indexes their original paths and keeps the originals in place.
+2. Filter by name, description, UCS category, tag, folder, format, duration, or channels. Organize results into groups and favorites.
+3. Audition the waveform, select a region, and adjust gain or fades. Use the master audition effects chain or open the multitrack workspace for trim, overlap, crossfades, pan curves, mute, solo, and track effects.
+4. Render a new 16-bit or 24-bit PCM WAV, drag it to your DAW, or deliver it through the active middleware connection.
 
-Starting a query clears the preceding sidebar selection and searches the current library. Select a folder, tag, group, or favorites after entering the query to narrow it. Format, duration, and channel filters apply throughout. Searches run after typing pauses or immediately on Enter, and wait for IME composition to finish.
+The native decoder covers WAV, MP3, FLAC, AIFF and AIF, Ogg, M4A, AAC, and WMA. Formats that need browser conversion use a PCM preview cache keyed by the source fingerprint.
 
-In the waveform editor, drag **Drag to DAW** to deliver a whole sound or selection. Keep holding the mouse button if the WAV takes a moment to render. SoundBot remembers the media folder and asks whether to change it at startup. [Release history](CHANGELOG.md)
+## Deliver to game audio middleware
 
-## Audivren workspace
+![SoundBot connected to AudioMesh Studio and editing the original source of an existing asset](docs/images/rust-audiomesh-workspace.png)
 
-Choose **Audivren** in the Middleware Workspace to connect automatically to Audivren Studio v0.2.0. Select an existing Asset to load its original waveform, or choose **Add asset** under a WorkUnit. Audition and edit the mix before delivering it. Studio makes each delivery a single undoable edit. [Audivren workflow](README.md#edit-and-deliver-to-audivren)
+| Target | Workflow |
+| --- | --- |
+| **AudioMesh Studio** | Connect over AAPI v1. Choose a WorkUnit and **Add asset**, or select an existing asset to load its original waveform. New deliveries create an Asset, linked Sound and Play Event. Choose a Bank when the project has several, accept the single available Bank, or deliver to a project with no Bank. Review or undo the change in Studio. |
+| **Wwise** | Connect to local WAAPI to browse editable Sound SFX sources. Eligible mono or stereo PCM WAV writeback checks the original fingerprint and keeps a backup. |
+| **FMOD Studio and CRI Atom Craft** | Use the experimental folder adapters to render WAV for manual import. Real host-project verification remains pending. |
 
-## Wwise workspace
+[AudioMesh](https://github.com/Huckrick/AudioMesh) · [Connection, format and recovery guide](docs/middleware.md#english)
 
-Connect to an open Wwise project over local WAAPI, select an AudioFileSource under Sound SFX, and check its target format in the inspector. Drag a sound or selection from the library dock to another track to layer it with the source. Use trim, snapping, gain, fades, crossfades, stereo pan, and per-track effects, then compare the result with mute or solo. Supported targets are writable mono or stereo 16/24-bit PCM WAVs in the project's `Originals` folder. SoundBot backs up the original, replaces it at the same path, and verifies the Wwise binding. Confirm playback and conversion in Wwise. Use the Cleanup Center to restore a backup. [Connection, writeback checks, and recovery](docs/middleware.md#english)
+## Connect an MCP client
 
-**FMOD Studio and CRI Atom Craft are experimental and untested in the actual hosts.** The implemented path browses an asset folder and exports a new WAV. Import or registration in the host awaits real-project feedback. Please include your OS, host version, and the step you tested. [Experimental workflows](docs/middleware.md#english) · [Discussions](https://github.com/Huckrick/SoundBot/discussions)
+![Automation & MCP settings in the standalone Rust candidate](docs/images/rust-automation.png)
 
-## Effects and VST3
+In **Settings → Automation & MCP**, authorize a client for specific libraries and export folders, then copy the installed configuration. Keep SoundBot open while the client uses the local STDIO helper. A typical workflow is `get_context` → `search_sounds` → `get_audio_previews` → `render_mix` → `export_audio`. Use `get_job` to wait for render and export jobs. Preview audio goes to the connected client, whose model hosting and data policy determine how it is handled. Local search works independently of MCP and external AI providers. [Tool contract and setup](docs/automation.md)
 
-The VST panel measures the processed audition before monitor volume. It shows Momentary, Integrated, LRA and True Peak for 60 seconds after playback stops. Click the red peak warning to clear it, or let it clear when the signal recovers. The library also shows the selected source file's Integrated, LRA and True Peak for comparison.
+## Architecture
 
-Use the built-in parametric EQ, compressor, reverb, and loudness tools, or select a plug-in discovered in your system's VST3 folders. Group the picker by developer or effect type. SoundBot skips declared instruments and generators and lists plug-ins without type metadata under Unclassified plug-ins. Open the plug-in's editor by clicking its name. Reorder, bypass, or remove it in the rack. The library shares a master chain across sounds and renders it into DAW delivery. In the workspace, settings belong to individual tracks and reset after successful delivery. SoundBot shows the rendered waveform and preview tails. An effect error during audition can bypass the affected plug-in. A render error stops delivery and keeps your edits. [Effects guide](README.md#built-in-effects-and-vst3)
+| Layer | Implementation |
+| --- | --- |
+| Desktop shell | **Electron 45** and a JavaScript/HTML/CSS renderer, with a sandboxed context bridge. Electron handles native dialogs, drag-out, platform credentials, and Chromium playback. |
+| Native service | **Rust 2024**, **Tokio**, **Hyper HTTP/1**, and **Serde**. The Electron parent starts and supervises the authenticated loopback service. |
+| Catalog | **SQLite** WAL and FTS5 through native SQLite bindings. Rust performs imports, source reconciliation, library upgrades, and bounded waveform caching. UCS workbooks are parsed using **quick-xml** and **miniz_oxide**. |
+| Audio | **FFmpeg 8** dynamic libraries, Rust mixing and built-in effect processing, and **hound** for WAV. The VST3 worker uses the vendored **Steinberg VST3** ABI bindings. |
+| Automation and integrations | Rust **MCP JSON-RPC over STDIO**, local HTTP for **AudioMesh AAPI**, **WebSocket/WAMP** for Wwise WAAPI, and folder-based delivery for FMOD and CRI. The optional assistant uses the system curl for provider HTTPS while keeping library search local. |
 
-## Connect and use MCP
+## Build the Rust candidate
 
-SoundBot 2.0.0 adds scoped local library search and audio extraction through MCP. The intended workflow first filters locally, then sends short real audio previews to GPT-6.3 in the connected client to verify the sound and choose a source region before rendering and export.
+Use Node.js 24, the native Rust toolchain, the verified MiSans assets, and compatible FFmpeg 8 dynamic libraries. Windows x64 additionally needs an FTS5-capable SQLite DLL. Develop and test from an isolated profile.
 
-1. Keep SoundBot open. In **Settings → Automation & MCP**, name the client, choose its readable libraries and add its output folders, then authorize it.
-2. Choose **Copy Codex configuration**, merge the TOML into the local MCP configuration, and restart/reconnect the client. It contains the installed backend's command, `--mcp-stdio --client-id …` arguments and user-data environment; it does not contain the client token.
-3. Other local clients use those same values with **STDIO / local command**. The loopback REST URL is not an MCP HTTP server URL. [TOML and generic JSON examples](docs/automation.md)
-4. Call `get_context` → `search_sounds` → `get_audio_previews`. Let GPT-6.3 listen to the native audio and select the sound/region, then call `render_mix` → `get_job` → `export_audio` → `get_job`. The last completed job returns the final WAV path.
+```sh
+npm ci --ignore-scripts
+cargo test --locked --manifest-path rust-backend/Cargo.toml
+npm run pack:rust -- --ffmpeg /path/to/ffmpeg8-libraries --out /path/to/new-output-directory
+```
 
-Start with up to three six-second candidate clips. Use keywords and filters to narrow results before asking for more audio. If the client/model cannot receive native audio, say so; do not replace listening with assumptions from filenames, metadata or waveforms. SoundBot does not choose or download the model; configure the audio-capable model in your MCP client.
+On Windows, pass `--sqlite /path/to/sqlite3.dll` as well. The macOS candidate uses ad-hoc signing by default. The packer checks the fonts and runs the bundled backend and VST3 worker with an empty `PATH`. [Build and migration guide](docs/rust-electron-migration.md) · [Production acceptance](PLANS.md)
 
-For a whole sound, render one clip with offset zero and its full duration, preserving its sample rate and mono/stereo channel count. For a region, provide its offset and duration. Poll each job until `completed`; do not treat queued work or a cache path as a delivered file. Export uses an approved `directory_id` and creates a new WAV, leaving the source intact.
+## Languages and license
 
-Use the final file in a DAW or another local app. A third-party online service needs the local client's normal file-upload tool; a local path is not a public URL, and SoundBot does not upload files automatically. `get_audio_previews` supplies the listening stage; `show_in_soundbot` offers in-app review. Rendering supports mono/stereo 16/24-bit WAVs up to 10 minutes and an estimated 256 MiB per mix. A model-specific listening benchmark is not required to prepare this release. [Full arguments, examples, privacy and troubleshooting](docs/automation.md)
+The interface supports English, Simplified Chinese, Traditional Chinese, Japanese, Brazilian Portuguese, and Spanish. **Settings → About** includes MiSans attribution and the component credits.
 
-## Support and feedback
-
-Issues and discussions are welcome, handled as time allows. Pull requests and code submissions are not accepted, to keep the release pipeline safe. Do not attach keys, audio, databases, raw logs, or private paths in public. [Open an issue](https://github.com/Huckrick/SoundBot/issues/new/choose) · [Discussions](https://github.com/Huckrick/SoundBot/discussions) · [Repository policy](.github/CONTRIBUTING.md)
-
-Maintained by **Huckrick** under GPL-3.0-or-later. [Credits and sources](docs/credits.md) · [License](LICENSE) · [Build and release](docs/build-and-retrieval.md) · [Security policy](.github/SECURITY.md)
+SoundBot is maintained by [Huckrick](https://github.com/Huckrick) under [GPL-3.0-or-later](LICENSE). Fonts, audio fixtures, and third-party components retain their respective terms. [Credits](docs/credits.md) · [Issues](https://github.com/Huckrick/SoundBot/issues/new/choose)

@@ -54,11 +54,17 @@ class UCSKeywordTests(unittest.TestCase):
                           <c r="B4" t="inlineStr"><is><t>提示音</t></is></c>
                           <c r="C4" t="inlineStr"><is><t>alert, beep</t></is></c>
                         </row>
+                        <row r="5">
+                          <c r="B5" t="inlineStr"><is><t>提示音</t></is></c>
+                          <c r="C5" t="inlineStr"><is><t>beep, chime, alert, notification</t></is></c>
+                        </row>
                       </sheetData>
                     </worksheet>
                 """)
             with patch.dict("os.environ", {"SOUNDBOT_UCS_PATH": str(path)}):
-                self.assertEqual(ucs_keywords.load_ucs_keywords(), {"提示音": ["alert", "beep"]})
+                self.assertEqual(ucs_keywords.load_ucs_keywords(), {
+                    "提示音": ["alert", "beep", "chime", "notification"]
+                })
                 self.assertEqual(ucs_keywords.category_codes(), {"demo": "DEMO"})
 
     def test_missing_workbook_keeps_search_available(self):

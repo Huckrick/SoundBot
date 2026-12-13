@@ -68,12 +68,16 @@ SoundBot implements folder browsing and WAV export for these workflows. The step
 
 Both paths deliver a new WAV into the selected folder. Manage events, Cues, and other project objects in the host. Feedback from project copies is welcome. Include the OS, host version, and the step that worked or failed: finding the folder, preview, export, or host registration. [Issue](https://github.com/Huckrick/SoundBot/issues/new/choose) · [Discussions](https://github.com/Huckrick/SoundBot/discussions)
 
-## Audivren Studio (AAPI v1)
+## AudioMesh Studio (AAPI v1)
 
-In SoundBot's **Middleware Workspace**, choose **Audivren**. SoundBot connects automatically to Audivren Studio running under the same desktop account, including when Studio uses a fallback port. Check the project name after connecting. Studio lists SoundBot under **Settings → Automation & AAPI → Connection requests**. If Studio has restricted automatic access to read-only, enable automatic edits there to deliver audio.
+In SoundBot's **Middleware Workspace**, choose **AudioMesh**. SoundBot connects automatically to AudioMesh Studio running under the same desktop account, including when Studio uses a fallback port. Check the project name after connecting. Studio lists SoundBot under **Settings → Automation & AAPI → Connection requests**. If Studio has restricted automatic access to read-only, enable automatic edits there to deliver audio.
 
-Choose **Add asset** under a WorkUnit for a new asset, or select an existing Asset to load its audio and waveform on the original-source track. Add library clips, waveform selections, or a mix to the timeline. For a new asset, enter a name and pick a SoundBank. **Deliver to Audivren** renders a PCM WAV and applies one edit in the open Studio. Listen, Undo, or save in Studio. A replacement preserves the old audio, object identity and references.
+Pick a WorkUnit using the selector above the project tree, click **Add asset**, and place SoundBot clips or selections on the timeline. The first clip suggests a name. A single SoundBank is selected automatically. When the project has several banks, pick the destination. With no banks, the project accepts the asset without a bank assignment. You can change WorkUnits or refresh the project while retaining the draft. **Deliver new asset** renders a PCM WAV and applies one Undo entry in Studio that creates the asset, its Sound and its Play Event. The returned asset name and refreshed tree reflect Studio's deduplication.
+
+Select an existing Asset to load its audio and waveform on the original-source track. The replacement workflow preserves object identity and references. Audition, undo or save the delivery in Studio.
 
 ### 中文
 
-在 SoundBot「中间件工作台」选择 Audivren。SoundBot 会自动连接同一账户下运行的 Studio，连接后核对工程名。Studio 的「设置 → 自动化与 AAPI → 接入请求」会显示 SoundBot 的权限。在工作单元下选择「新增素材」，或选择已有素材，把原音频和波形加载到「主源」轨道。将库内素材、波形选区或混音放到时间线。新增时填写名称并选定 SoundBank。点「交付到 Audivren」可渲染 WAV，并将结果作为一次可撤销编辑发送到 Studio，在 Studio 试听或保存。
+在 SoundBot「中间件工作台」选择 AudioMesh。SoundBot 会自动连接同一账户下运行的 Studio，连接后核对工程名。Studio 的「设置 → 自动化与 AAPI → 接入请求」会显示 SoundBot 的权限。
+
+在工程树上方选好目标工作单元，点击「新增素材」，再把素材或波形选区放到时间线。首个剪辑提供默认名称。只有一个 SoundBank 时自动选中，有多个时手选，没有 SoundBank 时可直接交付。切换工作单元或刷新工程会保留草稿。点「交付新素材」会在 Studio 生成素材、Sound 和播放事件，作为一次可撤销操作，SoundBot 会刷新并显示 Studio 实际采用的名称。选择已有素材会打开替换音源流程，并将原音频与波形加载到「主源」轨道。

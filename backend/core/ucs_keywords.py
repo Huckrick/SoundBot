@@ -177,13 +177,10 @@ def load_ucs_keywords(excel_path: Optional[str] = None) -> Dict[str, List[str]]:
                 if not chinese or chinese == 'nan':
                     continue
                     
-                # 如果中文关键词已存在，合并同义词列表
-                if chinese in keywords_map:
-                    existing = set(keywords_map[chinese])
-                    existing.update(en_keywords)
-                    keywords_map[chinese] = list(existing)
-                else:
-                    keywords_map[chinese] = en_keywords
+                # Keep workbook priority when later expansion takes a prefix.
+                keywords_map[chinese] = list(dict.fromkeys(
+                    (*keywords_map.get(chinese, ()), *en_keywords)
+                ))
         
         _ucs_keywords_cache = keywords_map
         _ucs_loaded = True

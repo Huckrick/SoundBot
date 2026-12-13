@@ -8,6 +8,7 @@
 const { app, BrowserWindow, Menu, ipcMain, dialog, protocol, shell, safeStorage, session, nativeImage, clipboard } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
 const { spawn } = require('child_process');
 const { randomUUID } = require('crypto');
 const net = require('net');
@@ -29,7 +30,19 @@ const creditLinks = Object.freeze({
   issues: `${projectUrl}/issues`
 });
 
-const userDataOverride = process.env.SOUNDBOT_USER_DATA_DIR;
+const rustPreview = !app.isPackaged && process.env.SOUNDBOT_BACKEND === 'rust-preview';
+const rustNative = app.isPackaged
+  ? fs.existsSync(path.join(process.resourcesPath, 'backend', 'soundbot-backend', 'rust-native-preview.json'))
+  : process.env.SOUNDBOT_BACKEND === 'rust-native-preview';
+const rustIntegrated = !rustNative && process.env.SOUNDBOT_BACKEND === 'rust-integrated';
+const sourcePython = rustIntegrated && !app.isPackaged ? process.env.SOUNDBOT_DEV_PYTHON : null;
+const sourceBackend = path.join(__dirname, 'backend', 'main.py');
+const userDataOverride = rustNative
+  ? process.env.SOUNDBOT_RUST_NATIVE_DATA || path.join(app.getPath('appData'), 'SoundBot Rust Preview')
+  : rustPreview || rustIntegrated
+    ? fs.mkdtempSync(path.join(os.tmpdir(), 'soundbot-rust-preview-'))
+    : process.env.SOUNDBOT_USER_DATA_DIR;
+if (rustNative && !path.isAbsolute(userDataOverride)) throw new Error('SOUNDBOT_RUST_NATIVE_DATA must be absolute');
 if (userDataOverride && path.isAbsolute(userDataOverride)) {
   fs.mkdirSync(userDataOverride, { recursive: true, mode: 0o700 });
   app.setPath('userData', userDataOverride);
@@ -430,6 +443,14 @@ function getBackendExecutable() {
     ? 'soundbot-backend.exe'
     : 'soundbot-backend';
 
+  if (rustPreview || (rustNative && !app.isPackaged)) {
+    const executable = path.join(__dirname, 'rust-backend', 'target', 'debug', exeName);
+    return fs.existsSync(executable) ? executable : null;
+  }
+  if (sourcePython) {
+    return path.isAbsolute(sourcePython) && fs.existsSync(sourcePython) ? sourcePython : null;
+  }
+
   // 可能的路径（按优先级）
   const possiblePaths = [
     // 1. 生产环境 - extraResources 路径
@@ -456,6 +477,13 @@ function getBackendExecutable() {
   console.error('[Backend] ✗ Backend executable not found. Tried paths:');
   possiblePaths.forEach(p => console.error(`  - ${p}`));
   return null;
+}
+
+function getRustWorker(backendDir) {
+  const suffix = process.platform === 'win32' ? '.exe' : '';
+  return app.isPackaged
+    ? path.join(backendDir, `soundbot-rust-worker${suffix}`)
+    : path.join(__dirname, 'rust-backend', 'target', 'debug', `soundbot-backend${suffix}`);
 }
 
 /**
@@ -541,10 +569,12 @@ async function startBackend() {
   }
 
   // 找可用端口，避免 "Address already in use" 错误
-  const freePort = await findFreePort(backendPort);
-  if (freePort !== backendPort) {
-    console.log(`[Backend] Port ${backendPort} busy, switching to ${freePort}`);
-    updateBackendEndpoint(freePort);
+  if (!rustPreview && !rustIntegrated && !rustNative) {
+    const freePort = await findFreePort(backendPort);
+    if (freePort !== backendPort) {
+      console.log(`[Backend] Port ${backendPort} busy, switching to ${freePort}`);
+      updateBackendEndpoint(freePort);
+    }
   }
 
   // 获取后端可执行文件
@@ -555,7 +585,7 @@ async function startBackend() {
 
   // 验证后端目录完整性
   const backendDir = path.dirname(backendExe);
-  if (!verifyBackendIntegrity(backendDir)) {
+  if (!rustPreview && !rustNative && !sourcePython && !verifyBackendIntegrity(backendDir)) {
     return { success: false, error: '后端文件不完整' };
   }
 
@@ -569,15 +599,40 @@ async function startBackend() {
     PYTHONUNBUFFERED: '1',
     PYTHONIOENCODING: 'utf-8'
   };
+  if (rustPreview) {
+    for (const variable of ['SOUNDBOT_RUST_SNAPSHOT', 'SOUNDBOT_RUST_AUDIO_ROOT']) {
+      if (!path.isAbsolute(env[variable] || '')) {
+        console.error(`[Backend] Rust preview requires an absolute ${variable}`);
+        return { success: false, error: '后端文件不完整' };
+      }
+    }
+  }
+  if (rustIntegrated) {
+    const worker = getRustWorker(backendDir);
+    if (!fs.existsSync(worker)) {
+      console.error('[Backend] Rust worker is missing:', worker);
+      return { success: false, error: '后端文件不完整' };
+    }
+    env.SOUNDBOT_RUST_WORKER = worker;
+    env.SOUNDBOT_MANAGED_BACKEND = '1';
+    env.SOUNDBOT_PORT = '0';
+  }
+  if (rustNative) {
+    delete env.SOUNDBOT_RUST_WORKER;
+    delete env.SOUNDBOT_SQLITE_DLL;
+    if (app.isPackaged) delete env.SOUNDBOT_NATIVE_FFMPEG_LIBS;
+    env.SOUNDBOT_PORT = '0';
+  }
 
   console.log(`[Backend] Starting backend: ${backendExe}`);
   console.log(`[Backend] Working directory: ${backendDir}`);
 
   try {
     // 启动后端进程
-    backendProcess = spawn(backendExe, [], {
+    const args = rustNative ? ['--native-service'] : sourcePython ? [sourceBackend] : [];
+    const child = spawn(backendExe, args, {
       env,
-      cwd: backendDir,
+      cwd: sourcePython ? path.dirname(sourceBackend) : backendDir,
       stdio: ['pipe', 'pipe', 'pipe'],
       detached: false,
       // Keep the console-mode PyInstaller executable (stdout carries the
@@ -585,6 +640,7 @@ async function startBackend() {
       // console window in the installed Windows application.
       windowsHide: true
     });
+    backendProcess = child;
 
     // The Python process performs a final bind check and announces the actual
     // port before starting Uvicorn. Treat that handshake as authoritative so
@@ -601,12 +657,14 @@ async function startBackend() {
     });
 
     // 日志处理
-    backendProcess.stdout.on('data', (data) => {
+    child.stdout.on('data', (data) => {
       const rawText = data.toString();
       const text = rawText.trim();
       if (text) console.log(`[Backend] ${text}`);
       stdoutHandshakeBuffer = `${stdoutHandshakeBuffer}${rawText}`;
-      const match = stdoutHandshakeBuffer.match(/BOUND_PORT=(\d{1,5})/);
+      const match = rustPreview || rustNative
+        ? stdoutHandshakeBuffer.match(/(?:^|\r?\n)BOUND_PORT=(\d{1,5})\r?\n/)
+        : stdoutHandshakeBuffer.match(/BOUND_PORT=(\d{1,5})\r?\n/);
       if (match && !portHandshakeSettled) {
         try {
           updateBackendEndpoint(Number(match[1]));
@@ -620,25 +678,26 @@ async function startBackend() {
       stdoutHandshakeBuffer = stdoutHandshakeBuffer.slice(-4096);
     });
 
-    backendProcess.stderr.on('data', (data) => {
+    child.stderr.on('data', (data) => {
       const text = data.toString().trim();
       if (text) console.error(`[Backend] ${text}`);
     });
 
-    backendProcess.on('error', (error) => {
-      console.error('[Backend] Process error:', error);
-      backendProcess = null;
-      backendStartupPromise = null;
-      backendSecretsHydrated = false;
+    const clearProcess = () => {
+      if (backendProcess === child) {
+        backendProcess = null;
+        backendSecretsHydrated = false;
+      }
       resolvePortHandshake(null);
+    };
+    child.on('error', (error) => {
+      console.error('[Backend] Process error:', error);
+      clearProcess();
     });
 
-    backendProcess.on('exit', (code, signal) => {
+    child.on('exit', (code, signal) => {
       console.log(`[Backend] Process exited, code: ${code}, signal: ${signal}`);
-      backendProcess = null;
-      backendStartupPromise = null;
-      backendSecretsHydrated = false;
-      resolvePortHandshake(null);
+      clearProcess();
     });
 
     let handshakeTimer;
@@ -660,6 +719,7 @@ async function startBackend() {
       console.log('[Backend] ✓ Backend service started successfully');
     } else {
       console.error(`[Backend] ✗ ${health.error}`);
+      if (backendProcess === child) await stopBackend();
     }
     return health;
 
@@ -680,9 +740,14 @@ async function waitForBackendHealth(timeoutMs = 120000) {
     const controller = new AbortController();
     const requestTimer = setTimeout(() => controller.abort(), 2000);
     try {
-      const res = await fetch(`${apiBaseUrl}/health`, { signal: controller.signal });
+      const res = await fetch(`${apiBaseUrl}/health`, { signal: controller.signal, redirect: 'error' });
       if (res.ok) {
         const payload = await res.json().catch(() => null);
+        if (rustIntegrated && payload?.version === app.getVersion()
+          && payload?.rust_worker !== 'soundbot-worker/1') {
+          console.error('[Backend] Rust worker protocol was not confirmed');
+          return { success: false, error: '后端文件不完整' };
+        }
         if (payload?.status === 'degraded' && payload?.audio_decoder_available === false) {
           return {
             success: false,
@@ -694,6 +759,8 @@ async function waitForBackendHealth(timeoutMs = 120000) {
           payload?.status === 'healthy'
           && payload?.audio_decoder_available === true
           && payload?.version === app.getVersion()
+          && (!rustPreview || payload?.runtime === 'rust-probe')
+          && (!rustNative || payload?.runtime === 'rust-native-preview')
         ) {
           return { success: true };
         }
@@ -710,19 +777,16 @@ async function waitForBackendHealth(timeoutMs = 120000) {
 }
 
 async function ensureBackendStarted() {
+  if (backendStartupPromise) {
+    return await backendStartupPromise;
+  }
   if (backendProcess) {
     return await waitForBackendHealth();
   }
 
-  if (backendStartupPromise) {
-    return await backendStartupPromise;
-  }
-
   backendStartupPromise = startBackend()
     .finally(() => {
-      if (!backendProcess) {
-        backendStartupPromise = null;
-      }
+      backendStartupPromise = null;
     });
 
   return await backendStartupPromise;
@@ -1019,27 +1083,26 @@ async function stopBackend() {
 
   console.log('[Backend] Stopping backend service');
 
+  const child = backendProcess;
   return new Promise((resolve) => {
-    // 发送 SIGTERM
-    if (process.platform === 'win32') {
-      backendProcess.kill();
-    } else {
-      backendProcess.kill('SIGTERM');
-    }
-
-    // 等待进程退出
+    const finish = () => {
+      clearTimeout(timeout);
+      if (backendProcess === child) backendProcess = null;
+      resolve({ success: true });
+    };
     const timeout = setTimeout(() => {
       console.warn('[Backend] Force killing backend process');
-      backendProcess.kill('SIGKILL');
-      backendProcess = null;
-      resolve({ success: true });
+      child.kill('SIGKILL');
+      finish();
     }, 5000);
 
-    backendProcess.on('exit', () => {
-      clearTimeout(timeout);
-      backendProcess = null;
-      resolve({ success: true });
-    });
+    child.once('close', finish);
+    if (rustPreview || rustIntegrated || rustNative) {
+      child.stdin.on('error', () => child.kill());
+      child.stdin.end();
+    } else {
+      child.kill();
+    }
   });
 }
 
@@ -1053,7 +1116,7 @@ function createWindow() {
     height: 900,
     minWidth: 1200,
     minHeight: 720,
-    title: 'SoundBot',
+    title: rustPreview || rustIntegrated || rustNative ? 'SoundBot (Rust Preview)' : 'SoundBot',
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
@@ -1499,9 +1562,11 @@ function setupIpcHandlers() {
   ipcMain.handle('get-runtime-config', () => getRuntimeConfig());
   ipcMain.handle('automation-config', async (event, clientId, copy = false) => {
     if (event.sender !== mainWindow?.webContents || !/^[a-f0-9]{32}$/.test(clientId)) throw new Error('窗口不可用');
+    if (rustPreview) throw new Error('当前预览版本不提供 MCP');
     const executable = getBackendExecutable();
     if (!executable) throw new Error('后端服务不可用');
-    const text = `[mcp_servers.soundbot]\ncommand = ${JSON.stringify(executable)}\nargs = ${JSON.stringify(['--mcp-stdio', '--client-id', clientId])}\n\n[mcp_servers.soundbot.env]\nSOUNDBOT_USER_DATA_DIR = ${JSON.stringify(app.getPath('userData'))}\n`;
+    const args = [...(sourcePython && !rustNative ? [sourceBackend] : []), '--mcp-stdio', '--client-id', clientId];
+    const text = `[mcp_servers.soundbot]\ncommand = ${JSON.stringify(executable)}\nargs = ${JSON.stringify(args)}\n\n[mcp_servers.soundbot.env]\nSOUNDBOT_USER_DATA_DIR = ${JSON.stringify(app.getPath('userData'))}\n`;
     if (copy) clipboard.writeText(text);
     return text;
   });
@@ -1658,6 +1723,7 @@ function setupIpcHandlers() {
       prepare: () => ['/delivery', { ...data, directory: dawDirectory }],
       cleanup: () => ['/cleanup', { paths: Array.isArray(data.paths) ? data.paths : [] }],
       disconnect: () => ['/middleware/disconnect', {}],
+      'refresh-middleware': () => ['/middleware/refresh', {}],
       select: () => [`/middleware/sources/${encodeURIComponent(data.id)}/select`, {}],
       writeback: () => ['/middleware/deliver', data],
       restore: () => [`/wwise/backups/${encodeURIComponent(data.id)}/restore`, {}]

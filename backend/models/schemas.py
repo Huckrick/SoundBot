@@ -150,6 +150,7 @@ class HealthResponse(BaseModel):
     audio_decoder_available: bool = Field(
         ..., description="内置 PyAV/FFmpeg 音频解码器是否可用"
     )
+    rust_worker: Optional[str] = None
 
 
 class AudioDecoderCapability(BaseModel):

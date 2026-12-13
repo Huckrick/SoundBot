@@ -7,6 +7,8 @@ yarn-error.log*
 # Build output
 dist/
 dist-electron/
+dist-rust-native/
+dist-rust-native-media/
 !build/icon.icns
 !build/icon.ico
 !build/icon.png
@@ -200,3 +202,6 @@ Thumbs.db
 .coverage
 coverage.xml
 htmlcov/
+
+# Rust backend
+/rust-backend/target/

@@ -19,8 +19,10 @@ from uuid import uuid4
 
 from core.database import canonicalize_path, canonical_path_is_within
 from core.filename_categories import filename_category
+from core import rust_worker
 
 BATCH_SIZE = 256
+_UNPROBED = object()
 _WRITE_LOCK = threading.RLock()
 _CJK = re.compile(r"[\u3400-\u9fff]+")
 _WORDS = re.compile(r"[^\W_]+", re.UNICODE)
@@ -292,13 +294,23 @@ def list_items(db, project_id, *, query="", folder=None, group=None, tag=None, u
     match = _search_expression(query[:300]) if query.strip() else ""
     if query.strip() and not match:
         return {"files": [], "next_cursor": None, "total": 0}
+    folder = canonicalize_path(folder) if folder else None
+    if not filename_category:
+        migrated = rust_worker.search(
+            db, project_id, match, file_id, offset, q=query[:300], folder=folder, group=group or None,
+            tag=tag or None, ucs=ucs, favorite=favorite, format=audio_format, channels=channels,
+            sample_rate=sample_rate, min_duration=min_duration, max_duration=max_duration, sort=sort,
+            limit=limit, cursor=json.dumps(cursor) if cursor else None, include_total=count,
+        )
+        if migrated is not None:
+            return migrated
     join = "JOIN library_search ON library_search.rowid=f.id" if match else ""
     if match:
         expressions.append("library_search MATCH ?")
         params.append(match)
     if folder:
         expressions.append("f.canonical_path>=? AND f.canonical_path<?")
-        params.extend(path_bounds(canonicalize_path(folder)))
+        params.extend(path_bounds(folder))
     if group:
         expressions.append("EXISTS (SELECT 1 FROM library_group_files g WHERE g.file_id=f.id AND g.folder_id=?)")
         params.append(group)
@@ -368,18 +380,36 @@ class Candidate(NamedTuple):
     key: str
     size: int
     mtime: int
+    native: object = _UNPROBED
 
 
 def _candidate(path, stat):
     return Candidate(str(path), canonicalize_path(str(path)), stat.st_size, stat.st_mtime_ns)
 
 
+def _with_native_probes(items):
+    items = list(items)
+    wav_positions = [index for index, item in enumerate(items) if Path(item.path).suffix.lower() == ".wav"]
+    if wav_positions:
+        results = rust_worker.probe_batch([items[index].path for index in wav_positions])
+        if results is not None:
+            for index, metadata in zip(wav_positions, results, strict=True):
+                items[index] = items[index]._replace(native=metadata)
+    return items
+
+
 def _probe(item):
-    from core.audio_service import get_audio_service, AudioServiceError
+    from core.audio_service import AudioMetadata, AudioServiceError, get_audio_service
     from core.ucs_keywords import category_codes
 
     try:
-        info = get_audio_service().probe(item.path)
+        service = get_audio_service()
+        if item.native is _UNPROBED:
+            info = service.probe(item.path)
+        elif item.native is None:
+            info = service.probe(item.path, rust=False)
+        else:
+            info = AudioMetadata(**item.native)
         tags = {str(key).lower(): str(value)[:4096] for key, value in info.tags.items()}
         ucs = tags.get("catid") or tags.get("cat_id") or tags.get("ucs") or ""
         if not ucs:
@@ -488,10 +518,12 @@ def _commit_batch(db, job_id, project_id, source_id, items, pool, explicit, path
         else:
             pending[item.key] = item
     probe_started = perf_counter()
-    results = list(pool.map(_probe, pending.values()))
+    results = list(pool.map(_probe, _with_native_probes(pending.values())))
     commit_started = perf_counter()
     with _WRITE_LOCK, db.get_cursor() as cur:
-        if not cur.execute("SELECT 1 FROM jobs WHERE id=? AND state='running'", (job_id,)).fetchone():
+        if not cur.execute(
+            "SELECT 1 FROM jobs WHERE id=? AND state='running' AND cancel_requested=0", (job_id,)
+        ).fetchone():
             return
         excluded_folders = _excluded_folder_prefixes(cur, project_id, source_root) if source_root else ()
         unchanged = {key: file_id for key, file_id in unchanged.items() if not key.startswith(excluded_folders)}
@@ -583,7 +615,9 @@ def _scan_directory(db, job_id, project_id, source, directory, pool, timings=Non
         if directory_prefix.startswith(_excluded_folder_prefixes(cur, project_id, root)):
             return True
 
-    def flush(batch, directories, failures):
+    def flush():
+        if _stopping(db, job_id):
+            return False
         if batch or failures:
             _commit_batch(db, job_id, project_id, source["id"], batch, pool, False, failures,
                           source_root=root, timings=timings)
@@ -594,8 +628,29 @@ def _scan_directory(db, job_id, project_id, source, directory, pool, timings=Non
                 cur.executemany("""INSERT OR IGNORE INTO import_directories(job_id,path)
                     SELECT id,? FROM jobs WHERE id=? AND state='running'""", ((path, job_id) for path in directories))
             directories.clear()
+        return not _stopping(db, job_id)
 
     batch, directories, failures = [], [], []
+    with rust_worker.scan_directory(directory, bool(source["recursive"])) as native:
+        if native is not None:
+            for entries in native:
+                if _stopping(db, job_id):
+                    return False
+                for entry in entries:
+                    path = entry["path"]
+                    match entry["kind"]:
+                        case "directory":
+                            directories.append(path)
+                        case "file":
+                            batch.append(Candidate(path, canonicalize_path(path), entry["size"], entry["modified_ns"]))
+                        case "failure":
+                            failures.append((path, entry["message"]))
+                        case _:
+                            raise OSError("无法识别 Rust 导入扫描条目")
+                    if (len(batch) + len(failures) >= BATCH_SIZE or len(directories) >= BATCH_SIZE) and not flush():
+                        return False
+            return flush()
+
     with os.scandir(directory) as entries:
         for index, entry in enumerate(entries):
             if index % BATCH_SIZE == 0 and _stopping(db, job_id):
@@ -610,10 +665,9 @@ def _scan_directory(db, job_id, project_id, source, directory, pool, timings=Non
                     batch.append(_candidate(entry.path, entry.stat()))
             except OSError as exc:
                 failures.append((entry.path, str(exc)))
-            if len(batch) + len(failures) >= BATCH_SIZE or len(directories) >= BATCH_SIZE:
-                flush(batch, directories, failures)
-        flush(batch, directories, failures)
-    return True
+            if (len(batch) + len(failures) >= BATCH_SIZE or len(directories) >= BATCH_SIZE) and not flush():
+                return False
+        return flush()
 
 
 def _stopping(db, job_id):
@@ -691,6 +745,9 @@ def run_import(db, job_id, *, timings=None):
 
 
 def sources(db, project_id):
+    native = rust_worker.catalog_view(db, project_id, "sources")
+    if native is not None:
+        return native
     with db.get_cursor() as cur:
         return [dict(row) for row in cur.execute("""SELECT s.id,s.path,s.recursive,COUNT(f.file_id) AS count
             FROM library_sources s LEFT JOIN source_files f ON f.source_id=s.id
@@ -824,6 +881,9 @@ def place_tag(db, project_id, tag, folder_id):
 
 
 def asset_groups(db, project_id, file_id):
+    native = rust_worker.catalog_view(db, project_id, "groups", file_id=file_id)
+    if native is not None:
+        return native
     with db.get_cursor() as cur:
         return [dict(row) for row in cur.execute("""
             SELECT uf.id, uf.name, EXISTS (
@@ -836,6 +896,10 @@ def asset_groups(db, project_id, file_id):
 
 
 def folders(db, project_id, folder=None):
+    key = canonicalize_path(folder) if folder is not None else None
+    native = rust_worker.catalog_view(db, project_id, "folders", folder=key)
+    if native is not None:
+        return native
     with db.get_cursor() as cur:
         if folder is None:
             roots = sources(db, project_id)
@@ -856,7 +920,6 @@ def folders(db, project_id, folder=None):
                 if key not in registered and not covered:
                     roots.append({"path": path, "count": row["count"]})
             return roots
-        key = canonicalize_path(folder)
         lo, hi = path_bounds(key)
         return [dict(row) for row in cur.execute("""
             WITH paths AS (
@@ -1026,11 +1089,11 @@ def keyword_count(db, project_id):
             WHERE f.project_id=?""", (project_id,)).fetchone()[0]
 
 
-def _read_existing_metadata(path):
+def _inspect_existing_file(path):
     try:
-        return _probe(_candidate(path, os.stat(path)))
+        return _candidate(path, os.stat(path)), None
     except OSError as exc:
-        return None, (str(exc),)
+        return None, str(exc)
 
 
 def refresh_metadata_job(db, job_id):
@@ -1056,7 +1119,10 @@ def refresh_metadata_job(db, job_id):
                 if not rows:
                     break
                 last = rows[-1]['id']
-                updates = list(pool.map(_read_existing_metadata, (row['path'] for row in rows)))
+                inspected = list(pool.map(_inspect_existing_file, (row['path'] for row in rows)))
+                candidates = _with_native_probes(item for item, _ in inspected if item is not None)
+                probes = pool.map(_probe, candidates)
+                updates = [next(probes) if item is not None else (None, (error,)) for item, error in inspected]
                 with _WRITE_LOCK, db.get_cursor() as cur:
                     job = cur.execute("SELECT state,cancel_requested FROM jobs WHERE id=?", (job_id,)).fetchone()
                     if not job or job['state'] != 'running' or job['cancel_requested']:

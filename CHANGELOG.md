@@ -4,6 +4,15 @@ Release history for SoundBot. Download current Windows and macOS installers from
 
 ## [Unreleased] / 未发布
 
+## [2.0.1] - 2026-12-13 (Prerelease / 预发布)
+
+### Added / 新增
+
+- Add a standalone Rust backend for the Electron desktop. Tokio and Hyper serve catalog, audio, middleware, and automation requests. SQLite and FTS5 maintain local libraries and indexes. / 新增独立 Rust 后端，以 Tokio、Hyper 提供目录、音频、中间件和自动化服务，使用 SQLite 与 FTS5 管理本机资料库和索引。
+- Move audio processing to native FFmpeg 8 and Rust, with a separate VST3 worker. / 音频处理迁移至 FFmpeg 8 和 Rust，VST3 采用独立工作进程。
+- Deliver new assets and replacement WAVs to AudioMesh via AAPI. Refresh the project tree and undo delivery in Studio. / 通过 AAPI 新增或替换 AudioMesh 素材，交付后可刷新工程树并在 Studio 撤销。
+- Keep the Rust candidate isolated from the stable profile while native redistribution inputs and the installed-app matrix are verified. / Rust 候选包与稳定版配置隔离，正式原生依赖分发来源与安装后测试仍在验证。
+
 ## [2.0.0] - 2026-12-12
 
 ### Added / 新增
@@ -397,7 +406,8 @@ This historical prerelease is available as a source tag. The public release list
 - The Windows release gate starts the frozen backend with a clean `PATH` and no system FFmpeg, then requires the complete format matrix, exact waveforms, CLAP, Chroma, hybrid search, `win-unpacked`, and NSIS installer integrity checks to pass before publishing. / Windows 发布门禁会在干净 `PATH`、无系统 FFmpeg 下启动冻结后端，并要求全格式矩阵、精确波形、CLAP、Chroma、混合搜索、`win-unpacked` 与 NSIS 安装包完整性检查全部通过后才允许发布。
 - CI builds Windows x64 and macOS arm64 only on native runners and blocks release creation if any functional smoke test, model check, metadata check, package check, or installer check fails. / CI 仅在原生 runner 构建 Windows x64 与 macOS arm64，并在任一功能冒烟、模型、元数据、应用包或安装包检查失败时阻止创建 Release。
 
-[Unreleased]: https://github.com/Huckrick/SoundBot/compare/v2.0.0...HEAD
+[Unreleased]: https://github.com/Huckrick/SoundBot/compare/v2.0.1...HEAD
+[2.0.1]: https://github.com/Huckrick/SoundBot/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/Huckrick/SoundBot/compare/v1.1.1...v2.0.0
 [1.1.1]: https://github.com/Huckrick/SoundBot/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/Huckrick/SoundBot/compare/v1.0.17...v1.1.0

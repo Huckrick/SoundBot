@@ -184,11 +184,12 @@ def _mix_request(request):
     return tracks, duration
 
 
-def _stream(blocks, rate, channels, frames):
+def _stream(blocks, rate, channels, frames, *, owned_blocks=None):
     if frames < 1 or frames * channels * 2 > 0xffffffff - 36:
         raise ValueError("预览时长超出 WAV 限制")
-    return StreamingResponse(wave_stream(blocks, rate, channels, frames), media_type="audio/wav",
-                             headers={"Cache-Control": "no-store"})
+    return _AudioStreamResponse(wave_stream(blocks, rate, channels, frames),
+                                blocks if owned_blocks is None else owned_blocks,
+                                media_type="audio/wav", headers={"Cache-Control": "no-store"})
 
 
 @router.get("/files/{file_id}/source")
@@ -237,7 +238,7 @@ _preview_lock = threading.Lock()
 _preview_warnings = OrderedDict()
 
 
-class _PreviewResponse(StreamingResponse):
+class _AudioStreamResponse(StreamingResponse):
     def __init__(self, stream, blocks, **kwargs):
         super().__init__(stream, **kwargs)
         self._stream = stream
@@ -247,8 +248,8 @@ class _PreviewResponse(StreamingResponse):
         try:
             await super().stream_response(send)
         finally:
-            # A stopped preview must release its VST3 rack slot even when
-            # delivery was cancelled between HTTP blocks.
+            # Stop the PCM worker, cache lease or plug-in rack even when
+            # delivery was cancelled before the first HTTP audio block.
             def close():
                 try:
                     self._stream.close()
@@ -329,12 +330,12 @@ def preview(request: PreviewRequest):
                 finally:
                     source.close()
 
-            return _PreviewResponse(pcm(), blocks, media_type="application/octet-stream", headers={
+            return _AudioStreamResponse(pcm(), blocks, media_type="application/octet-stream", headers={
                 "Cache-Control": "no-store", "X-SoundBot-PCM": f"{request.rate}/{request.channels}"})
         if live:
-            return _PreviewResponse(wave_stream(source, request.rate, request.channels, frames), blocks,
-                                    media_type="audio/wav", headers={"Cache-Control": "no-store"})
-        return _stream(source, request.rate, request.channels, frames)
+            return _AudioStreamResponse(wave_stream(source, request.rate, request.channels, frames), blocks,
+                                        media_type="audio/wav", headers={"Cache-Control": "no-store"})
+        return _stream(source, request.rate, request.channels, frames, owned_blocks=blocks)
     except (OSError, ValueError, AudioServiceError) as exc:
         raise HTTPException(422, str(exc)) from exc
 
@@ -463,6 +464,15 @@ async def middleware_disconnect(x_soundbot_ipc: str | None = Header(None)):
     _trusted(x_soundbot_ipc)
     await middleware.disconnect()
     return {"connected": False}
+
+
+@router.post("/middleware/refresh")
+async def middleware_refresh(x_soundbot_ipc: str | None = Header(None)):
+    _trusted(x_soundbot_ipc)
+    try:
+        return await middleware.refresh()
+    except (OSError, ValueError) as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @router.post("/middleware/sources/{source_id}/select")

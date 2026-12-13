@@ -26,6 +26,7 @@ import threading
 from typing import Any, Dict, Iterable, Mapping, Optional
 
 import numpy as np
+from . import rust_worker
 
 try:  # Backend is launched with backend/ on sys.path in production.
     from config import (
@@ -241,8 +242,11 @@ class AudioService:
         stat = source.stat()
         return FileFingerprint(size=stat.st_size, mtime_ns=stat.st_mtime_ns)
 
-    def probe(self, path: os.PathLike[str] | str) -> AudioMetadata:
+    def probe(self, path: os.PathLike[str] | str, *, rust=True) -> AudioMetadata:
         source = self._validate_source(path)
+        migrated = rust_worker.probe(source) if rust else None
+        if migrated is not None:
+            return AudioMetadata(**migrated)
         self._require_pyav()
         try:
             return self._probe_with_pyav(source)
@@ -255,7 +259,7 @@ class AudioService:
 
     def artwork(self, path: os.PathLike[str] | str):
         """Read a bounded display image from the audio file's embedded artwork."""
-        from core.source_metadata import read_artwork
+        from .source_metadata import read_artwork
 
         source = self._validate_source(path)
         self._require_pyav()
@@ -266,7 +270,7 @@ class AudioService:
 
     def details(self, path: os.PathLike[str] | str) -> Dict[str, Any]:
         """Read original file metadata for the details panel on demand."""
-        from core.source_metadata import read_details
+        from .source_metadata import read_details
 
         source = self._validate_source(path)
         self._require_pyav()
@@ -303,6 +307,11 @@ class AudioService:
     def waveform(self, path: os.PathLike[str] | str) -> WaveformResult:
         """Return exactly 2,000 deterministic normalised mono peaks."""
         source = self._validate_source(path)
+        migrated = rust_worker.waveform(source, WAVEFORM_PEAK_COUNT)
+        if migrated is not None:
+            rate = migrated["sample_rate"]
+            return WaveformResult(peaks=migrated["peaks"], duration=migrated["frames"] / rate,
+                                  sample_rate=rate, fingerprint=self.fingerprint(source))
         self._require_pyav()
         try:
             return self._waveform_with_pyav_streaming(source)

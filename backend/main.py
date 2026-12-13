@@ -85,7 +85,7 @@ import uvicorn
 
 import config
 from models import schemas
-from core import catalog
+from core import catalog, rust_worker
 from core.media_api import router as media_router
 from core.database import (
     get_db_manager,
@@ -148,7 +148,8 @@ class SoundBotAPIError(Exception):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.catalog_slots = asyncio.Semaphore(2)
-    await asyncio.to_thread(get_db_manager)
+    database = await asyncio.to_thread(get_db_manager)
+    app.state.rust_worker = await asyncio.to_thread(rust_worker.verify, database)
     from core.delivery import initialize, recover_managed_files
 
     with get_db_manager().get_cursor() as cur:
@@ -160,6 +161,7 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
+        app.state.rust_worker = None
         from core.ai_chat_service import reset_ai_chat_service
         from core.middleware import disconnect
 
@@ -334,7 +336,7 @@ async def websocket_scan_progress(websocket: WebSocket, client_id: str):
 
 # ==================== 健康检查 ====================
 
-@app.get("/api/v1/health", response_model=schemas.HealthResponse)
+@app.get("/api/v1/health", response_model=schemas.HealthResponse, response_model_exclude_none=True)
 async def health_check():
     """
     健康检查接口
@@ -351,6 +353,7 @@ async def health_check():
         device="cpu",
         model_loaded=False,
         audio_decoder_available=audio_decoder_available,
+        rust_worker=getattr(app.state, "rust_worker", None),
     )
 
 
@@ -1792,31 +1795,30 @@ async def get_ai_status():
 if __name__ == "__main__":
     import socket
 
-    # 自动寻找可用端口（避免端口冲突）
-    _port = config.PORT
-    for _attempt in range(20):
-        try:
-            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as _s:
-                _s.bind((config.HOST, _port))
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        if os.name == "nt":
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        for requested in range(config.PORT, min(config.PORT + 20, 65536)):
+            try:
+                listener.bind((config.HOST, requested))
                 break
-        except OSError:
-            _port += 1
-    else:
-        print(f"[FATAL] No free port found in range {config.PORT}–{config.PORT + 19}", flush=True)
-        sys.exit(1)
+            except OSError:
+                if requested == 0:
+                    raise
+        else:
+            raise SystemExit(f"[FATAL] No free port near {config.PORT}")
+        listener.listen()
+        bound_port = listener.getsockname()[1]
+        print(f"[SoundBot] BOUND_PORT={bound_port}", flush=True)
+        from core.automation_security import publish_instance
+        publish_instance(bound_port, INSTANCE_ID, INSTANCE_SECRET)
+        server = uvicorn.Server(uvicorn.Config(app, host=config.HOST, port=bound_port, log_level="info"))
+        if os.environ.get("SOUNDBOT_MANAGED_BACKEND") == "1":
+            def watch_parent():
+                try:
+                    sys.stdin.buffer.read(1)
+                finally:
+                    server.should_exit = True
 
-    if _port != config.PORT:
-        print(f"[SoundBot] Port {config.PORT} busy, using port {_port}", flush=True)
-    print(f"[SoundBot] BOUND_PORT={_port}", flush=True)
-    from core.automation_security import publish_instance
-    publish_instance(_port, INSTANCE_ID, INSTANCE_SECRET)
-
-    # 必须传 app 对象而非字符串 "main:app"
-    # 字符串形式会让 uvicorn 尝试 importlib.import_module("main")，
-    # 在 PyInstaller 冻结环境中会失败：Could not import module "main"
-    uvicorn.run(
-        app,
-        host=config.HOST,
-        port=_port,
-        log_level="info"
-    )
+            threading.Thread(target=watch_parent, name="soundbot-parent-pipe", daemon=True).start()
+        server.run(sockets=[listener])

@@ -12,6 +12,7 @@ import numpy as np
 
 from core.audio_service import get_audio_service
 from core.effects import Effect, process as apply_effects
+from core import rust_worker
 
 BLOCK = 8192
 TAIL_LIMIT = 30
@@ -64,11 +65,14 @@ class Track:
 
 
 def read_region(path, offset, frames, rate, channels):
+    service = get_audio_service()
+    path = service._validate_source(path)
+    if (yield from rust_worker.read_pcm(path, offset, frames, rate, channels)):
+        return
     from core.audio_service import _av
 
-    service = get_audio_service()
     service._require_pyav()
-    with _av.open(str(service._validate_source(path)), mode="r", metadata_errors="replace") as container:
+    with _av.open(str(path), mode="r", metadata_errors="replace") as container:
         stream = container.streams.audio[0]
         origin = float((stream.start_time or 0) * stream.time_base) if stream.time_base else 0.0
         if offset > 2 and stream.time_base:
@@ -287,6 +291,15 @@ def _sum_tracks(tracks, rate, channels, duration, start, on_plugin_error, tails)
 
 def mix(tracks, rate, channels, duration, *, start=0, master_effects=(), on_plugin_error=None, tails=False):
     """Mix in float, process the master once, then limit the output format."""
+    if not master_effects and (yield from rust_worker.mix_pcm(
+        _audible_tracks(tracks), rate, channels, round(start * rate), round(duration * rate),
+    )):
+        return
+    yield from _mix_compat(tracks, rate, channels, duration, start=start, master_effects=master_effects,
+                           on_plugin_error=on_plugin_error, tails=tails)
+
+
+def _mix_compat(tracks, rate, channels, duration, *, start=0, master_effects=(), on_plugin_error=None, tails=False):
     budget = tail_budget(tracks, master_effects) if tails else 0
 
     def read(first):
@@ -370,25 +383,37 @@ def write_wave(path, tracks, rate, channels, duration, bits, *, cancel_check=Non
     if frames < 1:
         raise ValueError("音频长度无效")
     width = bits // 8
+
+    def render():
+        if (yield from rust_worker.mix_pcm(_audible_tracks(tracks), rate, channels, 0, frames, bits=bits)):
+            return
+        blocks = _mix_compat(tracks, rate, channels, duration, tails=True)
+        try:
+            for block in blocks:
+                yield pcm_bytes(block, bits)
+        finally:
+            blocks.close()
+
+    frame_bytes = channels * width
     with path.open("wb") as output, wave.open(output, "wb") as writer:
         writer.setparams((channels, width, rate, 0, "NONE", "not compressed"))
-        frames = 0
-        blocks = mix(tracks, rate, channels, duration, tails=True)
+        written = 0
+        blocks = render()
         try:
-            for samples in blocks:
+            for data in blocks:
                 if cancel_check is not None:
                     cancel_check()
-                frames += len(samples)
-                size = frames * channels * width
+                written += len(data) // frame_bytes
+                size = written * frame_bytes
                 if size + (size & 1) > 0xffffffff - 36:
                     raise ValueError("音频长度无效或超出 WAV 大小限制")
-                writer.writeframesraw(pcm_bytes(samples, bits))
+                writer.writeframesraw(data)
                 if on_progress is not None:
-                    on_progress(frames)
+                    on_progress(written)
         finally:
             blocks.close()
     # PCM RIFF chunks are word-aligned. Pad without counting an audio frame.
-    size = frames * channels * width
+    size = written * frame_bytes
     if size & 1:
         with path.open("r+b") as output:
             output.seek(4)
@@ -397,6 +422,6 @@ def write_wave(path, tracks, rate, channels, duration, bits, *, cancel_check=Non
             output.write(b"\0")
     with wave.open(str(path), "rb") as check:
         if (check.getnframes(), check.getframerate(), check.getnchannels(), check.getsampwidth()) != (
-            frames, rate, channels, bits//8
+            written, rate, channels, bits//8
         ):
             raise ValueError("渲染规格校验失败")

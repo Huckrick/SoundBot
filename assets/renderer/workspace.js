@@ -136,6 +136,7 @@
             : '<path d="M2.5 1.5l8 4.5-8 4.5z" fill="currentColor"/>';
         if (isSourceEditing()) drawWave(time);
         else timeline()?.playhead(time);
+        timeline()?.syncPlayState?.();
     }
 
     function stop(reset = false) {
@@ -179,8 +180,7 @@
         if (processed && edits) {
             const startRelative = start - edits.offset;
             const sourceChannels = item.channels || 2;
-            const channels = sourceChannels > 2 && masterEffects.some(effect => effect.kind === 'vst3')
-                ? 2 : sourceChannels;
+            const channels = sourceChannels > 2 ? 2 : sourceChannels;
             const rendered = (start > edits.offset && renderedWave) ||
                 playback.renderedPeaks(range?.[1] ?? item.duration, edits.offset);
             rendered.truncate(start);
@@ -567,6 +567,8 @@
         $('sourceEditor').inert = dockVisible;
         $('miniLibrary').inert = !dockVisible;
         $('btnBackDock').classList.toggle('hidden', !state.dockEditing);
+        $('btnEditorInsert').classList.toggle('hidden', !state.dockEditing);
+        $('btnDawDrag').classList.toggle('hidden', state.dockEditing);
         $('clipOptions').open = false;
         showRange();
         positionRangeHandles();
@@ -764,8 +766,8 @@
         hiddenFolderEntries = library ? loadHiddenFolderEntries(library.id) : [];
         state.filter = {};
         expandedFolders.clear();
-        $('queryEcho').textContent = '';
         state.facets = null;
+        renderFilterSummary();
         state.selectedIds.clear();
         state.jobs = [];
         state.items = [];
@@ -813,7 +815,7 @@
         const params = catalogFilters();
         params.set('limit', limit);
         params.set('include_total', String(total));
-        if (cursor) params.set('cursor', JSON.stringify(cursor));
+        if (cursor) params.set('cursor', typeof cursor === 'string' ? cursor : JSON.stringify(cursor));
         return api.get(route(`/catalog?${params}`), { signal });
     }
 
@@ -1106,16 +1108,21 @@
 
             if (!previewBatch && waves.size) {
                 const request = previewBatch = new AbortController();
-                const waveBatch = [...waves].slice(0, 2);
+                const cached = [...waves].filter(([, item]) => item.waveform_fingerprint);
+                const cachedOnly = cached.length > 0;
+                const waveBatch = cachedOnly ? cached.slice(0, 32) : [...waves].slice(0, 2);
                 api.post('/api/v1/waveforms/batch', {
-                    project_id: library, points: 256, file_ids: waveBatch.map(([, item]) => item.id)
+                    project_id: library, points: 256, cached_only: cachedOnly,
+                    file_ids: waveBatch.map(([, item]) => item.id)
                 }, { signal: request.signal }).then(result => {
                     if (request.signal.aborted) return;
-                    const loaded = new Map(result.items.filter(item => item.ok).map(item => [item.file_id, item]));
+                    const byId = new Map(result.items.map(item => [item.file_id, item]));
                     for (const [key, item] of waveBatch) {
-                        const result = loaded.get(item.id);
-                        if (result && (!item.source_fingerprint || result.source_fingerprint === item.source_fingerprint)) {
-                            rememberPreview(miniPeaks, key, Float32Array.from(result.peaks), miniLimit);
+                        const entry = byId.get(item.id);
+                        if (entry?.ok && (!item.source_fingerprint || entry.source_fingerprint === item.source_fingerprint)) {
+                            rememberPreview(miniPeaks, key, Float32Array.from(entry.peaks), miniLimit);
+                        } else if (cachedOnly && entry?.error?.code === 'waveform_not_cached') {
+                            item.waveform_fingerprint = null;
                         } else rememberPreview(failedPeaks, key, Date.now(), 256);
                     }
                 }).catch(() => {
@@ -1145,6 +1152,8 @@
         state.filter = filter;
         $('tree').querySelectorAll('[data-folder]').forEach(row => row.classList.toggle('sel',
             Boolean(filter.folder) && folderKey(row.dataset.folder) === folderKey(filter.folder)));
+        $('tree').querySelectorAll('[data-group]').forEach(row => row.classList.toggle('sel',
+            Boolean(filter.group) && row.dataset.group === filter.group));
         updateTagSelection();
         renderFilterSummary();
     }
@@ -1165,10 +1174,74 @@
     const filenameCategoryLabel = id => t(filenameCategories.get(id) ?? id);
 
     function renderFilterSummary() {
-        $('queryEcho').textContent = Object.entries(state.filter)
-            .map(([type, value]) => type === 'filename_category'
-                ? filenameCategoryLabel(value) : type === 'folder' ? String(value).split(/[/\\]/).at(-1) : value)
-            .join(' · ');
+        const container = $('queryEcho');
+        const chips = [];
+        const addChip = (kind, value, remove, title = value) => {
+            const chip = el('span', null, 'filter-chip');
+            chip.title = title;
+            const label = el('span', null, 'filter-chip-label');
+            if (kind) label.append(el('span', `${kind}:`, 'filter-chip-kind'));
+            label.append(document.createTextNode(value));
+            const close = button('×', () => attempt(remove), 'filter-chip-remove');
+            close.setAttribute('aria-label', t('移除筛选：{label}', { label: kind ? `${kind} ${value}` : value }));
+            close.title = close.getAttribute('aria-label');
+            chip.append(label, close);
+            chips.push(chip);
+        };
+        const removeKey = key => {
+            const next = { ...state.filter };
+            delete next[key];
+            return setFilter(next);
+        };
+        for (const [type, value] of Object.entries(state.filter)) {
+            if (type === 'folder') {
+                const name = String(value).split(/[/\\]/).filter(Boolean).at(-1) || String(value);
+                addChip(t('文件夹'), name, () => removeKey('folder'), String(value));
+            } else if (type === 'filename_category') {
+                addChip(t('分类'), filenameCategoryLabel(value), () => removeKey('filename_category'));
+            } else if (type === 'ucs') {
+                addChip('UCS', String(value), () => removeKey('ucs'));
+            } else if (type === 'tag') {
+                addChip(t('标签'), String(value), () => removeKey('tag'));
+            } else if (type === 'group') {
+                const groupName = state.facets?.groups?.find(group => group.id === value)?.name || String(value);
+                addChip(t('分组'), groupName, () => removeKey('group'));
+            } else if (type === 'favorite' && value) {
+                addChip('', t('收藏'), () => removeKey('favorite'));
+            } else if (type === 'format' && !$('filterFormat').value) {
+                addChip(t('格式'), String(value).toUpperCase(), () => removeKey('format'));
+            } else if (type === 'channels' && !$('filterChannels').value) {
+                addChip(t('声道'), String(value) === '1' ? t('单声道') : String(value) === '2' ? t('立体声') : String(value), () => removeKey('channels'));
+            } else if (value != null && value !== '') {
+                addChip('', String(value), () => removeKey(type));
+            }
+        }
+        if (state.view === 'fav' && !state.filter.favorite) {
+            addChip('', t('收藏'), async () => {
+                state.view = 'folder';
+                await Promise.all([setFilter({ ...state.filter }), renderTree()]);
+            });
+        }
+        for (const [id, kind] of [['filterFormat', '格式'], ['filterChannels', '声道'], ['filterDuration', '时长']]) {
+            const select = $(id);
+            if (!select.value) continue;
+            const label = select.selectedOptions?.[0]?.textContent || select.value;
+            addChip(t(kind), label, () => {
+                select.value = '';
+                renderFilterSummary();
+                return loadItems(true);
+            });
+        }
+        if (chips.length > 1) {
+            const clearAll = button(t('清除筛选'), async () => {
+                const viewChanged = state.view === 'fav';
+                if (viewChanged) state.view = 'folder';
+                for (const id of ['filterFormat', 'filterChannels', 'filterDuration']) $(id).value = '';
+                await Promise.all([setFilter({}), viewChanged && renderTree()]);
+            }, 'filter-clear');
+            chips.push(clearAll);
+        }
+        container.replaceChildren(...chips);
     }
     const folderKey = path => {
         const normalized = path.replaceAll('\\', '/').replace(/\/$/, '');
@@ -1430,6 +1503,7 @@
             const facets = await api.get(route('/catalog/facets', library));
             if (generation !== directoryRevision) return;
             state.facets = facets;
+            renderFilterSummary();
             if (state.view === 'tag') {
                 const tagSections = el('div', null, 'tag-sections');
                 tagSections.id = 'tagSections';
@@ -1439,6 +1513,8 @@
                 box.append(button(t('新建分组…'), createGroup, 'view-item tree-command'));
                 for (const group of facets.groups) {
                     const entry = button(group.name, () => setFilter({ group: group.id }), 'view-item');
+                    entry.dataset.group = group.id;
+                    entry.classList.toggle('sel', state.filter.group === group.id);
                     entry.title = group.name;
                     box.append(entry);
                 }
@@ -1933,19 +2009,23 @@
     }
     const confirm = message => actionDialog({ message });
 
-    async function mutate(action, value, ids = [...state.selectedIds]) {
-        if (!ids.length) return;
-        if (action === 'remove' && !await confirm(t('从当前音效库移除 {count} 条记录？原音频文件会保留。', { count: ids.length }))) return;
-        const result = await api.post(route('/catalog/update'), { ids, action, value });
-        if (action === 'remove' && ids.includes(state.selected?.id)) await select(null);
-        if (action === 'remove') ids.forEach(id => clipSessions.delete(id));
-        if (action === 'favorite' && ids.includes(state.selected?.id)) {
+    async function mutate(action, value, ids) {
+        const bulk = ids === undefined;
+        const targets = bulk ? [...state.selectedIds] : ids;
+        if (!targets.length) return;
+        if (action === 'remove' && !await confirm(t('从当前音效库移除 {count} 条记录？原音频文件会保留。', { count: targets.length }))) return;
+        const result = await api.post(route('/catalog/update'), { ids: targets, action, value });
+        if (action === 'remove' && targets.includes(state.selected?.id)) await select(null);
+        if (action === 'remove') targets.forEach(id => { clipSessions.delete(id); state.selectedIds.delete(id); });
+        if (action === 'favorite' && targets.includes(state.selected?.id)) {
             state.selected.favorite = value;
-            $('btnFavorite').textContent = value ? t('取消收藏') : t('收藏');
+            $('btnFavorite').textContent = value ? t('取消收藏') : t('添加到收藏');
         }
-        state.selectedIds.clear();
+        if (bulk) {
+            state.selectedIds.clear();
+            $('bulkDialog').close();
+        }
         renderBulkActions();
-        $('bulkDialog').close();
         await Promise.all([loadItems(true), renderTree()]);
         say(t('已更新 {count} 条记录', { count: result.updated }));
     }
@@ -2320,6 +2400,7 @@
             state.filter = Object.fromEntries(Object.entries(query).filter(([key, value]) => key !== 'query' && value != null && value !== false)
                 .map(([key, value]) => [key === 'audio_format' ? 'format' : key, value]));
             renderSortControls();
+            renderFilterSummary();
             await Promise.all([loadItems(true), renderTree()]);
         }
     }
@@ -2359,7 +2440,10 @@
                 if (!await confirm(t('用备份恢复上次写回前的 Wwise 源 WAV？'))) return;
                 await desktop.desktopMedia('restore', { id: file.id });
                 say(t('已恢复 Wwise 源文件'));
-                await timeline()?.resetSelection();
+                await Promise.all([
+                    timeline()?.resetSelection(),
+                    api.get('/api/v1/cleanup').then(refreshed => renderCleanup(refreshed, true))
+                ]);
             }));
             return row;
         });
@@ -2493,17 +2577,31 @@
     async function updateAssistant(action) {
         const provider = $('llmProvider').value;
         const key = $('llmKey').value.trim();
+        const clearKey = $('llmClearKey').checked;
         const embed = aiSettings?.embedding?.provider || 'default';
         const result = await desktop.aiConfig[action]({
             llm_provider: provider, llm_config: { model: $('llmModel').value, base_url: $('llmUrl').value },
             embedding_provider: embed, embedding_config: aiSettings?.embedding?.config?.[embed] || {},
-            llm_secret: key ? { action: 'set', value: key } : { action: $('llmClearKey').checked ? 'clear' : 'keep' }
+            llm_secret: key ? { action: 'set', value: key } : { action: clearKey ? 'clear' : 'keep' }
         });
         if (action === 'save') {
+            if (!result?.success) {
+                say(result?.error ? describeError(result.error) : t('助手设置保存失败'));
+                return;
+            }
             $('llmKey').value = '';
+            $('llmClearKey').checked = false;
+            if (aiSettings?.llm?.config) {
+                const next = aiSettings.llm.config[provider] ||= {};
+                next.model = $('llmModel').value;
+                next.base_url = $('llmUrl').value;
+                if (key) next.has_api_key = true;
+                else if (clearKey) next.has_api_key = false;
+                $('llmKey').placeholder = next.has_api_key ? t('已保存密钥') : '';
+            }
             say(t('助手设置已保存'));
         } else {
-            say(result.success ? t('助手服务连接成功') : t('助手服务连接失败'));
+            say(result?.success ? t('助手服务连接成功') : t('助手服务连接失败'));
         }
     }
 
@@ -2667,10 +2765,6 @@
             }
             const previous = state.search.trim();
             const next = searchInput.value.trim();
-            // Starting a new search covers the whole library, like the assistant does.
-            // A sidebar folder/tag/group picked earlier otherwise silently scopes the
-            // query and makes matches look missing. Picking a folder after typing still narrows.
-            if (!previous && next && Object.keys(state.filter).length) applyFilter({});
             state.search = searchInput.value;
             // Avoid duplicate reloads (input + compositionend, whitespace-only edits).
             if (!force && previous === next && listQueryKey === catalogKey() && !listRequest) {
@@ -2686,7 +2780,10 @@
         searchInput.onkeydown = event => {
             if (event.key === 'Enter' && !event.isComposing) updateSearch(0, true);
         };
-        for (const id of ['filterFormat', 'filterChannels', 'filterDuration']) $(id).onchange = () => attempt(() => loadItems(true));
+        for (const id of ['filterFormat', 'filterChannels', 'filterDuration']) $(id).onchange = () => {
+            renderFilterSummary();
+            attempt(() => loadItems(true));
+        };
         on('groupToggle', async () => {
             state.groupByFolder = !state.groupByFolder;
             $('groupToggle').setAttribute('aria-pressed', String(state.groupByFolder));
@@ -2717,12 +2814,41 @@
         document.querySelectorAll('.overlay').forEach(node => node.addEventListener('click', event => {
             if (event.target === node) modal(node.id, false);
         }));
-        for (const [buttonId, menuId] of [['btnFile', 'fileMenu'], ['btnImport', 'importMenu']]) {
-            $(buttonId).onclick = () => $(menuId).classList.toggle('show');
+        const topMenus = [['btnFile', 'fileMenu'], ['btnImport', 'importMenu']];
+        const closeMenus = () => {
+            for (const [buttonId, menuId] of topMenus) {
+                $(menuId).classList.remove('show');
+                $(buttonId).setAttribute('aria-expanded', 'false');
+            }
+        };
+        for (const [buttonId, menuId] of topMenus) {
+            $(buttonId).setAttribute('aria-haspopup', 'menu');
+            $(buttonId).setAttribute('aria-expanded', 'false');
+            $(buttonId).onclick = () => {
+                const opening = !$(menuId).classList.contains('show');
+                closeMenus();
+                if (opening) {
+                    $(menuId).classList.add('show');
+                    $(buttonId).setAttribute('aria-expanded', 'true');
+                }
+            };
         }
         document.addEventListener('click', event => {
-            if (!event.target.closest('.menu-wrap')) document.querySelectorAll('.dropdown.show').forEach(menu => menu.classList.remove('show'));
-            if (event.target.closest('.dropdown button')) event.target.closest('.dropdown').classList.remove('show');
+            if (!event.target.closest('.menu-wrap') || event.target.closest('.dropdown button')) closeMenus();
+        });
+        document.addEventListener('keydown', event => {
+            if (event.key !== 'Escape' || event.defaultPrevented) return;
+            if (document.querySelector('.dropdown.show')) {
+                event.preventDefault();
+                closeMenus();
+                return;
+            }
+            if (document.querySelector('dialog[open]')) return;
+            const openOverlays = [...document.querySelectorAll('.overlay.show')];
+            if (openOverlays.length) {
+                event.preventDefault();
+                modal(openOverlays.at(-1).id, false);
+            }
         });
         $('contextPill').onchange = () => attempt(() => switchLibrary(state.libraries.find(item => item.id === $('contextPill').value)));
         on('btnNewLib', createLibrary);
@@ -2770,6 +2896,7 @@
         on('btnAssetInfo', editAssetInfo);
         on('btnDawDirectory', chooseDaw);
         on('btnBackDock', closeDockEditor);
+        on('btnEditorInsert', () => timeline()?.insertFromEditor(false));
         on('btnCreateGroup', createGroup);
         desktop.onDeliveryError(message => { invalidateDelivery(); say(describeError(message)); });
         $('actionDialog').onclose = event => {

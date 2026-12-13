@@ -29,7 +29,7 @@ import main
 from core import catalog, delivery, editing, vst, wwise
 from core.database import SCHEMA_VERSION, DatabaseManager, get_db_manager, reset_db_manager
 from core.effects import EQBand, Effect
-from core.media_api import ClipRequest
+from core.media_api import ClipRequest, _stream
 
 
 def audio_file(path: Path, frequency: int = 220) -> Path:
@@ -77,6 +77,35 @@ def tagged_wave(path):
 
 
 class CoreDeliveryTests(unittest.TestCase):
+    def test_interrupted_audio_response_closes_decoder_blocks(self):
+        for primed in (False, True):
+            with self.subTest(primed=primed):
+                closed = []
+
+                def samples():
+                    try:
+                        yield np.zeros((4, 1), dtype=np.float32)
+                        yield np.zeros((4, 1), dtype=np.float32)
+                    finally:
+                        closed.append(True)
+
+                blocks = samples()
+                if primed:
+                    next(blocks)
+
+                def pending():
+                    yield from blocks
+
+                response = _stream(pending() if primed else blocks, 48000, 1, 8, owned_blocks=blocks)
+
+                async def disconnected(message):
+                    if primed or len(message.get("body", b"")) == 8:
+                        raise OSError("test disconnect")
+
+                with self.assertRaises(OSError):
+                    asyncio.run(response.stream_response(disconnected))
+                self.assertEqual(closed, [True])
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)

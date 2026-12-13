@@ -39,10 +39,11 @@ block_cipher = None
 # ==================== 本地模块数据文件 ====================
 datas = []
 
-audio_capabilities = project_root / 'config' / 'audio_capabilities.json'
-if not audio_capabilities.is_file():
-    raise FileNotFoundError(f'Required audio capability manifest is missing: {audio_capabilities}')
-datas.append((str(audio_capabilities), 'config'))
+for filename in ('audio_capabilities.json', 'filename_categories.json'):
+    manifest = project_root / 'config' / filename
+    if not manifest.is_file():
+        raise FileNotFoundError(f'Required configuration manifest is missing: {manifest}')
+    datas.append((str(manifest), 'config'))
 
 # Release notices are kept in the build-test fixtures so the same file is both
 # asserted by CI and placed in every frozen runtime.
@@ -58,7 +59,6 @@ hiddenimports = []
 # 需要完整收集的包（数据文件 + 二进制扩展 + 子模块）
 # 这些包含有 PyInstaller 无法自动发现的运行时数据文件
 _collect_all_packages = [
-    'jieba',                 # 中文分词词典
     'jsonschema_specifications',
 ]
 
@@ -253,12 +253,23 @@ a = Analysis(
         'tensorflow',
         'tkinter',
         'torch.utils.tensorboard',
+        'jieba.analyse',
+        'jieba.posseg',
+        'jieba.lac_small',
     ],
     win_no_prefer_redirects=False,
     win_private_assemblies=False,
     cipher=block_cipher,
     noarchive=False,
 )
+
+# The upstream hook also collects optional Jieba assets. SoundBot uses cut()
+# with its normal dictionary and finalseg model.
+_unused_jieba_data = ('jieba/analyse/', 'jieba/posseg/', 'jieba/lac_small/')
+a.datas = [
+    entry for entry in a.datas
+    if not entry[0].replace('\\', '/').startswith(_unused_jieba_data)
+]
 
 # 过滤不需要的二进制文件以减小体积
 _binaries_to_exclude = [

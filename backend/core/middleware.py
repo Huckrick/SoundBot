@@ -185,6 +185,24 @@ async def disconnect() -> None:
         _host = _project = _selected = _audivren = _audivren_target = None
 
 
+async def _audivren_snapshot(previous: audivren.Connection):
+    connected, result = await asyncio.wait_for(audivren.connect(previous.endpoint, previous.token), timeout=5)
+    if (previous.project["sessionId"], previous.project["projectId"]) != (
+        connected.project["sessionId"], connected.project["projectId"]
+    ):
+        raise ValueError("SESSION_REVOKED")
+    return connected, result
+
+
+async def refresh() -> dict:
+    global _audivren
+    async with _LOCK:
+        if _host != "audivren" or _audivren is None:
+            raise ValueError("SESSION_REVOKED")
+        _audivren, result = await _audivren_snapshot(_audivren)
+        return result
+
+
 def _open_selection(project: FolderProject, source_id: str) -> FolderSelection:
     path = project.resolve_source(source_id)
     before = _fingerprint(path)
@@ -235,11 +253,29 @@ def selection(token: str) -> wwise.Selection | FolderSelection | audivren.Source
 
 
 async def deliver(token, tracks, duration, name="", bank_id=None) -> dict:
+    global _audivren, _audivren_target, _selected
     async with _LOCK:
         if _host == "audivren" and _audivren:
             if _audivren_target is None or _audivren_target[0] != token:
                 raise ValueError("SESSION_REVOKED")
-            return await audivren.deliver(_audivren, _audivren_target[1], tracks, duration, name, bank_id)
+            previous = _audivren
+            if _audivren_target[1]["new"] and _audivren_target[1]["id"] not in previous.targets:
+                raise ValueError("OBJECT_NOT_FOUND")
+            result = await audivren.deliver(previous, _audivren_target[1], tracks, duration, name, bank_id)
+            _audivren_target = _selected = None
+            asset_id = next((item.get("uuid") for item in result.get("objects") or []
+                             if item.get("kind") == "assets"), None)
+            result["asset_id"] = asset_id
+            try:
+                connected, updated = await _audivren_snapshot(previous)
+            except (OSError, ValueError, TimeoutError):
+                result["refresh_required"] = True
+            else:
+                _audivren = connected
+                result["connection"] = updated
+                if asset_id in connected.targets:
+                    result["name"] = connected.targets[asset_id]["name"]
+            return result
         item = selection(token)
         if isinstance(item, wwise.Selection):
             return await wwise.writeback(token, tracks, duration)

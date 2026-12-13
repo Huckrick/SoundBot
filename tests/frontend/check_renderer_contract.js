@@ -17,6 +17,145 @@ const moduleSources = Object.fromEntries(
   moduleNames.map(name => [name, read(`assets/renderer/${name}.js`)])
 );
 
+async function checkAudioMeshDraft() {
+  assert(!indexHtml.includes('id="aapiBank"'), 'SoundBank selection does not belong in SoundBot');
+  assert(!indexHtml.includes('id="aapiWorkUnit"'), 'redundant WorkUnit dropdown should stay removed');
+  assert(indexHtml.includes('id="btnExportWwise"') && !indexHtml.includes('id="btnDeliverPrimary"'),
+    'AudioMesh/Wwise should expose a single primary deliver button');
+  const nodes = new Map();
+  const node = id => {
+    if (!nodes.has(id)) nodes.set(id, {
+      value: '', parentElement: {}, clientHeight: 0, scrollTop: 0,
+      classList: { add() {}, toggle() {}, contains() { return false; } }, setAttribute() {},
+      replaceChildren(...children) { this.options = children; }
+    });
+    return nodes.get(id);
+  };
+  const project = { id: 'project', name: 'Studio' };
+  const unit = { id: 'new:unit', name: 'Foley', workUnitId: 'unit', workUnitPath: 'Foley', path: 'Foley/Foley', new: true };
+  const nextUnit = { id: 'new:other', name: 'Gameplay', workUnitId: 'other', workUnitPath: 'Gameplay', path: 'Gameplay/Gameplay', new: true };
+  const delivered = { id: 'delivered', name: 'Footstep_2', workUnitId: 'other', path: 'Gameplay/Footstep_2' };
+  const starter = { project, endpoint: 'http://127.0.0.1:48725', banks: [{ id: 'one', name: 'Main' }, { id: 'two', name: 'SFX' }], sources: [unit, nextUnit], write: true };
+  let connected = starter;
+  const confirmations = [];
+  const deliveries = [];
+  const selections = [];
+  const desktop = {
+    editingDirty() {},
+    async desktopMedia(action, data) {
+      if (action === 'connect' || action === 'refresh-middleware') return connected;
+      if (action === 'select') {
+        selections.push(data.id);
+        return { project, delivery: 'audivren_new', token: data.id, sample_rate: 48000, channels: 2, bits: 24 };
+      }
+      deliveries.push(data);
+      return { name: delivered.name, asset_id: delivered.id, connection: { ...starter, sources: [...starter.sources, delivered] } };
+    }
+  };
+  const window = {
+    SoundBotWorkspace: { $: node, state: { workspace: 'wwise', library: { id: 'default' } },
+      desktop, stop() {}, say() {}, el() { return { classList: { add() {}, toggle() {} }, style: {}, append() {}, setAttribute() {} }; },
+      button() { return { setAttribute() {} }; }, closeDockEditor() {}, attempt(fn) { return fn(); },
+      confirm(text) { confirmations.push(text); return true; } },
+    SoundBotRenderer: {},
+    SoundBotEffects: { create() { return []; }, enabled() { return []; }, finishEditing() {} },
+    SoundBotI18n: { t(text, params = {}) { return text.replace(/\{(\w+)\}/g, (key, name) => params[name] ?? key); } }
+  };
+  // Run the real state transitions with a small DOM test double. Canvas,
+  // layout and virtual scrolling are covered by the renderer checks below.
+  const timeline = read('assets/renderer/timeline.js');
+  const start = timeline.indexOf("    document.addEventListener('DOMContentLoaded'");
+  assert(start >= 0);
+  const harness = timeline.slice(0, start) + `
+    render = renderLog = closeClipMenu = () => {};
+    renderHostLabels = syncDeliveryUI;
+    window.workflow = { connect, choose, writeback, refreshAudioMeshDraft,
+      draft: () => ({ tracks, connection, source, target, treeRows, busy }) };
+  })();`;
+  vm.runInNewContext(harness, {
+    window, localStorage: { getItem() { return 'audivren'; } },
+    crypto: require('node:crypto'), Option: class { constructor(name, value) { Object.assign(this, { name, value }); } }
+  });
+  const { workflow, SoundBotTimeline } = window;
+  await workflow.connect();
+  assert.strictEqual(workflow.draft().treeRows.length, 0);
+  await SoundBotTimeline.step(1);
+  await SoundBotTimeline.stageClip({ file_id: 'first', duration: .13 }, { filename: 'Footstep.wav', duration: .13, peaks: [1] });
+  await SoundBotTimeline.stageClip({ file_id: 'second', duration: .14 }, { filename: 'Tail.wav', duration: .14, peaks: [1] });
+  assert.deepStrictEqual(selections, []);
+  await workflow.choose(unit);
+  assert.deepStrictEqual(selections, [unit.id]);
+  assert.strictEqual(workflow.draft().tracks.length, 1);
+  assert.strictEqual(workflow.draft().tracks[0].clips[1].start, .13);
+  assert.strictEqual(node('aapiAssetName').value, 'Footstep');
+  // Even with multiple banks in Studio, delivery must be immediately enabled without bank selection.
+  assert.strictEqual(node('btnExportWwise').disabled, false);
+  assert.strictEqual(node('dawModeBadge').textContent, '新建素材');
+  node('aapiAssetName').value = 'Custom name';
+  await workflow.choose(nextUnit);
+  assert.strictEqual(confirmations.length, 0);
+  assert.strictEqual(workflow.draft().tracks[0].clips.length, 2);
+  assert.strictEqual(node('aapiAssetName').value, 'Custom name');
+  await workflow.connect();
+  assert.strictEqual(confirmations.length, 0);
+  assert.strictEqual(workflow.draft().target.token, nextUnit.id);
+  assert.strictEqual(workflow.draft().tracks[0].clips.length, 2);
+  await workflow.writeback();
+  assert.strictEqual(confirmations.length, 0, 'AudioMesh new-asset delivery should not pop a redundant confirmation modal');
+  assert.strictEqual(deliveries[0].token, nextUnit.id);
+  assert.strictEqual(deliveries[0].delivery_name, 'Custom name');
+  assert.strictEqual(deliveries[0].bank_id, undefined, 'SoundBot must not send bank_id');
+  assert(workflow.draft().connection.sources.some(item => item.id === 'delivered'));
+  assert.strictEqual(Array.from(workflow.draft().treeRows, row => row.item?.id).filter(Boolean).join(), delivered.id);
+  assert.strictEqual(workflow.draft().target, null);
+  assert.strictEqual(node('btnExportWwise').disabled, true);
+
+  connected = { project, banks: [], sources: [{ new: true, id: 'new', name: project.name }], write: true };
+  await workflow.connect();
+  await SoundBotTimeline.stageClip({ file_id: 'first', duration: .13 }, { filename: 'Footstep.wav', duration: .13, peaks: [1] });
+  assert.strictEqual(workflow.draft().target, null);
+  await workflow.choose(connected.sources[0]);
+  assert.strictEqual(workflow.draft().target.token, 'new');
+  assert.strictEqual(workflow.draft().tracks[0].clips.length, 1);
+  assert.strictEqual(node('btnExportWwise').disabled, false);
+
+  // Refreshing when a WorkUnit disappears in Studio clears the deleted draft cleanly.
+  connected = { project, banks: [], sources: [], write: true };
+  await workflow.refreshAudioMeshDraft();
+  assert.strictEqual(workflow.draft().source, null);
+  assert.strictEqual(workflow.draft().target, null);
+  assert.strictEqual(node('btnExportWwise').disabled, true);
+
+  // Background auto-connect must never block controls or flash connecting status when Studio is closed.
+  let seenBusyDuringAuto = false;
+  const hostSelect = node('middlewareHost');
+  hostSelect.disabled = false;
+  desktop.desktopMedia = async action => {
+    if (action === 'connect') {
+      seenBusyDuringAuto = workflow.draft().busy || hostSelect.disabled;
+      const err = new Error('AAPI_STUDIO_UNAVAILABLE');
+      err.code = 'AAPI_STUDIO_UNAVAILABLE';
+      throw err;
+    }
+    throw new Error('unexpected');
+  };
+  await workflow.connect(false, true);
+  assert.strictEqual(seenBusyDuringAuto, false, 'background auto-connect blocked middleware controls');
+  assert.strictEqual(workflow.draft().busy, false);
+
+  // SESSION_REVOKED during refresh must clear the stale connection state.
+  desktop.desktopMedia = async action => {
+    if (action === 'refresh-middleware') {
+      const err = new Error('SESSION_REVOKED');
+      err.code = 'SESSION_REVOKED';
+      throw err;
+    }
+    throw new Error('unexpected');
+  };
+  await assert.rejects(() => workflow.refreshAudioMeshDraft(), /SESSION_REVOKED/);
+  assert.strictEqual(workflow.draft().connection, null);
+}
+
 function checkLoudnessMeter() {
   let Meter;
   const messages = [];
@@ -146,6 +285,21 @@ async function main() {
   checkLoudnessMeter();
   assert(workspace.includes('visiblePreviews()') && workspace.includes('[...waves].slice(0, 2)'),
     'thumbnail generation is not bounded to visible assets');
+  assert(!workspace.includes('if (!previous && next && Object.keys(state.filter).length) applyFilter({})'),
+    'searching must not silently clear active user filters');
+  assert(workspace.includes("className = 'filter-chip'") || workspace.includes("'filter-chip'"),
+    'removable filter chips are missing');
+  assert(timeline.includes("addEventListener('compositionend', applyTreeFilter)"),
+    'middleware tree filter is missing IME compositionend handling');
+  assert(indexHtml.includes('#aapiAssetName{'), 'AudioMesh asset name input is unstyled');
+  assert(indexHtml.includes('id="btnExportWwise"') && indexHtml.includes('id="btnEditorInsert"') &&
+    indexHtml.includes('id="aapiDeliverStatus"'),
+    'AudioMesh header deliver CTA, editor insert action, and readiness status are missing');
+  assert(!timeline.includes("event.target.closest('input,button')"),
+    'clip pointerdown must not block clip-fade-handle buttons');
+  assert(timeline.includes("event.target.closest('.clip-fade-handle.in')") &&
+    timeline.includes("event.target.closest('.clip-fade-handle.out')"),
+    'clip fade-in and fade-out handles must be draggable');
   assert(timeline.includes('ui.openDockEditor(item)') && timeline.includes('ui.miniCanvas(item)'),
     'Wwise dock does not share the asset waveform workflow');
   assert(workspace.includes('desktop.startDrag(delivery)') && workspace.includes('preparedDrags.get(deliverySignature(drag.edit))'),
@@ -283,6 +437,7 @@ async function main() {
     new vm.Script(match[1], { filename: `index.inline.${index}.js` });
   }
 
+  await checkAudioMeshDraft();
   console.log('Renderer module and integration contract checks passed.');
 }
 

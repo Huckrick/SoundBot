@@ -5,19 +5,21 @@
     const { waveform } = window.SoundBotRenderer;
     const fx = window.SoundBotEffects;
     const { t, number, describeError, setText } = window.SoundBotI18n;
-    const hosts = Object.freeze({ wwise: 'Wwise', audivren: 'Audivren', fmod: 'FMOD Studio', cri: 'CRI Atom Craft' });
+    const hosts = Object.freeze({ wwise: 'Wwise', audivren: 'AudioMesh', fmod: 'FMOD Studio', cri: 'CRI Atom Craft' });
     const savedHost = localStorage.getItem('soundbot-middleware-host');
     let host = Object.hasOwn(hosts, savedHost) ? savedHost : 'wwise';
     let connection;
     let deliveredFile;
     let source;
     let target;
+    let activeWorkUnitId = null;
     let tracks = [];
     let selectedTrack;
     let selectedClip;
     let dockSelection;
     let dockItems = [];
-    let pendingClip;
+    const pendingClips = [];
+    let customAssetName = false;
     let dockRequest;
     let dockQueryKey;
     let dockCursor = null;
@@ -29,6 +31,7 @@
     let dockRowsDirty = false;
     let dirty = false;
     let busy = false;
+    let autoConnecting = false;
     let aapiAutoConnect = true;
     let grid = 0.25;
     let snap = true;
@@ -55,19 +58,78 @@
     const timelineLength = () => Math.max(8, Math.ceil(duration() + 1));
     const active = () => tracks.find(track => track.id === selectedTrack);
     const countClips = () => tracks.reduce((count, track) => count + track.clips.length, 0);
-    const hasLibraryClips = () => Boolean(pendingClip || tracks.some(track => track.clips.some(clip => clip.file_id)));
+    const hasLibraryClips = () => Boolean(pendingClips.length || tracks.some(track => track.clips.some(clip => clip.file_id)));
+    const newAssetDraft = () => target?.delivery === 'audivren_new';
+    const projectSources = () => (connection?.sources || []).filter(item => host !== 'audivren' || !item.new);
+    const newAssetDestinations = () => host === 'audivren' ? (connection?.sources || []).filter(item => item.new) : [];
+    const readyWorkUnit = () => {
+        const destinations = newAssetDestinations();
+        if (!destinations.length) return null;
+        return destinations.find(item => item.id === activeWorkUnitId) || destinations[0];
+    };
+
+    function deliverReadiness() {
+        const solo = tracks.some(track => track.solo && !track.mute);
+        const audible = tracks.some(track => !track.mute && (!solo || track.solo) && track.clips.length);
+        const missingUnit = Boolean(newAssetDraft() && !newAssetDestinations().some(item => item.id === source?.id));
+        const readOnly = Boolean(host === 'audivren' && connection && !connection.write);
+        const ready = Boolean(dirty && target && !busy && audible && !missingUnit && !readOnly);
+        let reason = '';
+        if (readOnly) reason = t('Studio 当前为只读权限，请在 Studio 的「自动化与 AAPI」中允许写入后刷新');
+        else if (!target) reason = '';
+        else if (!audible) reason = t(newAssetDraft() ? '请从下方音效库点击「＋」或拖入音频片段' : '编辑或添加片段后点击交付');
+        else if (missingUnit) reason = t('请在左侧选择一个目标工作单元');
+        else if (!dirty) reason = t('编辑或添加片段后点击交付');
+        else if (newAssetDraft()) reason = t('就绪 · 点击「交付新素材」即可导入到 AudioMesh');
+        return { ready, reason, audible, missingUnit, readOnly };
+    }
+
+    function canDeliver() {
+        return deliverReadiness().ready;
+    }
+
+    function syncDeliveryUI() {
+        const readiness = deliverReadiness();
+        const aapi = host === 'audivren';
+        const local = host !== 'wwise';
+        const deliverText = t(aapi ? (newAssetDraft() ? '交付新素材' : '交付到 AudioMesh') : local ? '渲染新 WAV' : '渲染并导回 Wwise');
+        const btn = $('btnExportWwise');
+        if (btn) {
+            btn.textContent = deliverText;
+            btn.disabled = !readiness.ready;
+            btn.title = readiness.reason || deliverText;
+        }
+        const badge = $('dawModeBadge');
+        if (badge) {
+            badge.classList.toggle('hidden', !target);
+            badge.classList.toggle('new-asset', newAssetDraft());
+            if (target) {
+                badge.textContent = t(newAssetDraft() ? '新建素材' : local && !aapi ? '导出 WAV' : '替换音源');
+            }
+        }
+        const status = $('aapiDeliverStatus');
+        if (status) {
+            status.textContent = readiness.reason;
+            status.classList.toggle('ready', readiness.ready);
+        }
+        const discardBtn = $('btnDiscardDraft');
+        if (discardBtn) discardBtn.disabled = busy || !target;
+    }
+
+    function assetName() {
+        return $('aapiAssetName').value.trim() || 'SoundBot';
+    }
 
     function dirtyState(value) {
         dirty = value;
         desktop?.editingDirty(value);
         $('wwiseWriteState').textContent = value ? t(host === 'wwise' ? '有未写回编辑' : '有未交付编辑') : t('未修改');
-        const missingBank = target?.delivery === 'audivren_new' && connection?.banks?.length && !$('aapiBank').value;
-        $('btnExportWwise').disabled = !value || !target || busy || !duration() || Boolean(missingBank)
-            || (host === 'audivren' && !connection?.write);
+        $('aapiAssetName').disabled = busy;
         $('dawTracks').inert = busy;
         if (busy) closeClipMenu();
         $('crossfadeCurve').disabled = busy || !autoCrossfade;
         if (state.workspace === 'wwise') $('rack').parentElement.inert = busy;
+        syncDeliveryUI();
     }
 
     function pause(reset = false) {
@@ -82,6 +144,7 @@
         target = null;
         source = null;
         tracks = [];
+        customAssetName = false;
         selectedTrack = selectedClip = panClip = null;
         zoom = 1;
         zoomReference = 8;
@@ -96,7 +159,7 @@
     async function discard() {
         if (busy) return false;
         if (dirty && !await confirm(t('丢弃当前中间件会话中的编辑？'))) return false;
-        pendingClip = null;
+        pendingClips.length = 0;
         const previous = source;
         emptySession();
         if (previous && connection) await choose(previous, true);
@@ -181,30 +244,59 @@
                 node.setAttribute('aria-expanded', String(open));
             }
             node.append(arrow);
-            const addAsset = host === 'audivren' && item?.new;
-            treeLabel(node, addAsset ? t('新增素材') : item?.name || label,
-                addAsset ? 'WorkUnit' : item ? item.type || 'AudioFileSource' : metadata?.type, item?.color || metadata?.color);
+            const title = metadata?.unassigned ? t('未归类对象') : metadata?.name || label;
+            treeLabel(node, item?.name || title, item ? item.type || 'AudioFileSource' : metadata?.type,
+                item?.color || metadata?.color);
             if (item) {
                 node.setAttribute('aria-selected', String(source?.id === item.id));
                 node.classList.toggle('sel', source?.id === item.id);
+            } else if (host === 'audivren' && metadata?.type === 'WorkUnit' && metadata?.id) {
+                const isDraftTarget = newAssetDraft() && source?.workUnitId === metadata.id;
+                node.classList.toggle('draft-target', isDraftTarget);
+                node.setAttribute('aria-selected', String(isDraftTarget));
             }
             node.title = path;
             node.onfocus = () => { treeFocus = index; };
+            const unitDestination = !item && host === 'audivren' && metadata?.type === 'WorkUnit' && metadata?.id
+                ? newAssetDestinations().find(dest => dest.id === `new:${metadata.id}`) : null;
             node.onclick = () => {
                 treeFocus = index;
                 if (item) attempt(() => choose(item));
-                else if (hasChildren) {
-                    treeExpansion.set(key, !open);
-                    renderTree();
+                else {
+                    if (unitDestination) {
+                        activeWorkUnitId = unitDestination.id;
+                        if (!hasChildren) {
+                            attempt(() => choose(unitDestination));
+                            return;
+                        }
+                        syncDockControls();
+                    }
+                    if (hasChildren) {
+                        treeExpansion.set(key, !open);
+                        renderTree();
+                    }
                 }
-                root.querySelector(`[data-tree-index="${index}"]`)?.focus({ preventScroll: true });
             };
-            fragment.append(node);
+            if (unitDestination) {
+                const rowWrap = el('div', null, 'wwise-row');
+                const quickNew = button('＋', () => {
+                    activeWorkUnitId = unitDestination.id;
+                    return choose(unitDestination);
+                }, 'wwise-node-add');
+                quickNew.title = t('在此工作单元新建素材');
+                quickNew.setAttribute('aria-label', `${t('在此工作单元新建素材')} · ${title}`);
+                rowWrap.append(node, quickNew);
+                fragment.append(rowWrap);
+            } else {
+                fragment.append(node);
+            }
         }
         spacer(treeRows.length - last);
         if (connection?.truncated && last === treeRows.length) fragment.append(
             el('p', t('素材目录超出扫描上限，请选择更具体的素材目录。'), 'wwise-tree-note'));
-        const focused = root.contains(document.activeElement) && document.activeElement !== root;
+        const focused = root.contains(document.activeElement)
+            && document.activeElement !== root
+            && document.activeElement?.matches?.(':focus-visible');
         const offset = root.scrollTop;
         root.replaceChildren(fragment);
         root.scrollTop = offset;
@@ -224,13 +316,17 @@
         const focusKey = treeRows[treeFocus]?.key;
         treeExpansion = query ? filteredExpansion : expanded;
         for (const [path, node] of Object.entries(objects)) {
-            if (node.type !== 'Sound' && path.toLowerCase().includes(query)) {
+            if (node.type !== 'Sound' && (path.toLowerCase().includes(query)
+                || String(node.name || '').toLowerCase().includes(query)
+                || (node.unassigned && t('未归类对象').toLowerCase().includes(query)))) {
                 treeBranch(tree, path.split(separator).filter(Boolean));
             }
         }
-        for (const item of connection?.sources || []) {
-            if (!(item.path || item.name).toLowerCase().includes(query)) continue;
+        for (const item of projectSources()) {
             const parts = (item.path || '').split(separator).filter(Boolean);
+            const branch = objects[prefix + parts.slice(0, -1).join(separator)];
+            if (!(item.path || item.name).toLowerCase().includes(query)
+                && !(branch?.unassigned && t('未归类对象').toLowerCase().includes(query))) continue;
             treeBranch(tree, parts.slice(0, -1)).set(item.id, { item });
         }
         treeRows = [];
@@ -256,6 +352,13 @@
         if (treeRows.length) {
             root.scrollTop = Math.min(root.scrollTop, Math.max(0, treeRows.length * treeRowHeight - root.clientHeight));
             drawTree();
+        } else if (connection && host === 'audivren' && newAssetDestinations().length) {
+            const dest = newAssetDestinations()[0];
+            const wrap = el('div', null, 'wwise-tree-note');
+            const action = button(`＋ ${t('新建素材')}`, () => choose(dest), 'ghost-btn');
+            action.disabled = busy;
+            wrap.append(action);
+            root.replaceChildren(wrap);
         } else {
             root.replaceChildren(el('div', connection
                 ? t(host === 'wwise' ? '没有匹配的 Sound SFX 源' : '没有匹配的工程音频源')
@@ -307,6 +410,28 @@
         };
     }
 
+    function syncDockQuickAdd() {
+        if (typeof document === 'undefined') return;
+        const canQuickAdd = Boolean((target || readyWorkUnit()) && !busy);
+        document.querySelectorAll('#miniRows .mini-quick-add').forEach((btn, index) => {
+            const item = dockItems[index];
+            btn.disabled = !item?.duration || item.missing || !canQuickAdd;
+        });
+    }
+
+    function syncDockControls() {
+        const track = active();
+        const autoDraftUnit = !target ? readyWorkUnit() : null;
+        const canInsertNow = Boolean((target && track) || autoDraftUnit);
+        const usableDock = Boolean(dockSelection?.duration && !dockSelection.missing);
+        $('miniTarget').textContent = track ? `${t('当前轨道')} · ${trackName(track)}`
+            : autoDraftUnit ? `${t('目标工作单元')} · ${autoDraftUnit.workUnitPath || autoDraftUnit.name}`
+                : t('选择音频源后添加轨道');
+        $('btnMiniInsert').disabled = !usableDock || !canInsertNow || busy;
+        if ($('btnEditorInsert')) $('btnEditorInsert').disabled = !canInsertNow || busy;
+        syncDockQuickAdd();
+    }
+
     function renderHostLabels() {
         const local = host !== 'wwise';
         const name = hosts[host];
@@ -317,41 +442,85 @@
         $('waapiSettings').classList.toggle('hidden', local);
         const aapi = host === 'audivren';
         $('aapiConnection').classList.toggle('hidden', !aapi || !!connection);
-        $('aapiDelivery').classList.toggle('hidden', !aapi || target?.delivery !== 'audivren_new');
+        $('aapiDelivery').classList.toggle('hidden', !aapi || !newAssetDraft());
         $('btnChooseHostProject').classList.toggle('hidden', !local || aapi);
         $('btnChooseHostProject').disabled = busy;
         $('btnConnectInline').disabled = $('btnWwiseConnect').disabled = busy;
         $('middlewareTreeTitle').textContent = t('{host} · 工程浏览器', { host: name });
-        const open = aapi ? t('连接 Audivren') : local ? t('打开工程…') : t('连接 Wwise');
-        $('btnConnectInline').textContent = connection ? t('刷新工程') : open;
+        const open = aapi ? t('连接 AudioMesh') : local ? t('打开工程…') : t('连接 Wwise');
+        $('btnConnectInline').textContent = connection ? t('刷新') : (aapi || !local ? t('连接') : open);
+        $('btnConnectInline').title = connection ? t('刷新工程') : open;
         $('btnWwiseConnect').textContent = connection ? t(local && !aapi ? '关闭工程' : '断开连接') : open;
         $('wwiseConnText').textContent = connection ? `${t(local ? '工程已打开' : '已连接')} · ${connection.project.name}`
-            : t(aapi && aapiAutoConnect ? '等待 Audivren Studio…' : local ? '未打开工程' : 'WAAPI 未连接');
+            : t(aapi && aapiAutoConnect ? '等待 AudioMesh Studio…' : local ? '未打开工程' : 'WAAPI 未连接');
         $('wwiseConnDot').classList.toggle('off', !connection);
         $('inspWaapiState').textContent = connection ? name : t('未连接');
         $('middlewareSetupHint').textContent = t(aapi ? 'SoundBot 会自动连接同一账户下运行的 Studio。可在 Studio 的「自动化与 AAPI」中查看接入请求。' : local
             ? '选择工程文件及宿主设置中实际使用的素材目录。'
             : '在 Wwise 中开启本机 WAAPI，并打开要编辑的工程。');
-        $('btnExportWwise').textContent = t(aapi ? '交付到 Audivren' : local ? '渲染新 WAV' : '渲染并导回 Wwise');
         $('middlewareDeliveryMode').textContent = t(aapi ? '导入新素材或替换现有源' : local ? '渲染为新 WAV，交由宿主导入' : '多轨混音 → 替换源 WAV · 保留 Sound SFX 与引用');
         $('middlewareRecoveryPolicy').textContent = t(aapi ? '在 Studio 撤销或保存交付' : local ? '原始素材和工程文件保持不变' : '先备份原文件 · 不直接改 .wem');
+        syncDeliveryUI();
     }
 
     function renderLog(render) {
-        setText($('middlewareLogText'), render || (() => t(host === 'audivren' ? '选中工作单元以新增素材，或选中已有素材以替换音源。' : host === 'wwise'
-            ? '多轨修改只保存在会话中；点击右侧“渲染并导回 Wwise”后才替换目标源 WAV。'
-            : '多轨修改只保存在会话中。渲染后请在宿主中导入新素材。')));
+        setText($('middlewareLogText'), render || (() => t(host === 'audivren'
+            ? '点击左侧工作单元「＋」新建素材，或选择已有素材替换音源。' : host === 'wwise'
+                ? '多轨修改只保存在会话中；确认后点击“渲染并导回 Wwise”替换目标源 WAV。'
+                : '多轨修改只保存在会话中。渲染后请在宿主中导入新素材。')));
         $('btnRevealMiddlewareFile').classList.toggle('hidden', !deliveredFile);
+    }
+
+    function handleAapiError(error) {
+        if (host !== 'audivren') return;
+        const code = error?.code || error?.message;
+        if (code === 'SESSION_REVOKED' || code === 'AAPI_ACCESS_REVOKED') {
+            if (code === 'AAPI_ACCESS_REVOKED') aapiAutoConnect = false;
+            connection = null;
+            emptySession();
+            renderTree();
+        }
     }
 
     function connectAapiWhenAvailable() {
         if (host === 'audivren' && state.workspace === 'wwise' && aapiAutoConnect
-            && !connection && !busy && !dirty && !$('aapiManualConnection').open) {
+            && !connection && !busy && !autoConnecting && !dirty && !$('aapiManualConnection').open) {
             attempt(() => connect(false, true));
         }
     }
 
     async function connect(pick = false, automatic = false) {
+        if (!pick && !automatic && host === 'audivren' && newAssetDraft()) return refreshAudioMeshDraft();
+        if (automatic) {
+            if (busy || autoConnecting || connection || dirty || host !== 'audivren') return;
+            autoConnecting = true;
+            try {
+                let result;
+                try {
+                    result = await desktop.desktopMedia('connect', { host, pick: false, url: '', accessToken: '' });
+                } catch (error) {
+                    const code = error?.code || error?.message;
+                    if (code === 'AAPI_STUDIO_UNAVAILABLE' || code === 'AAPI_CONNECTION_FAILED') return;
+                    aapiAutoConnect = false;
+                    renderHostLabels();
+                    if (code === 'AAPI_ACCESS_REVOKED') throw new Error('Studio 已撤销 SoundBot 的接入权限。');
+                    throw error;
+                }
+                if (!result || host !== 'audivren' || connection) return;
+                expanded.clear();
+                connection = result;
+                $('aapiUrl').value = result.endpoint;
+                $('aapiToken').value = '';
+                deliveredFile = null;
+                emptySession();
+                renderTree();
+                renderHostLabels();
+                dirtyState(dirty);
+            } finally {
+                autoConnecting = false;
+            }
+            return;
+        }
         if (busy || (dirty && !await confirm(t('重新打开工程会丢弃当前中间件会话。继续？')))) return;
         busy = true;
         dirtyState(dirty);
@@ -373,10 +542,9 @@
                 };
                 const code = Object.hasOwn(messages, error?.code) ? error.code : error?.message;
                 if (host !== 'audivren') throw error;
-                if (automatic && code === 'AAPI_STUDIO_UNAVAILABLE') return;
-                if (automatic || code === 'AAPI_ACCESS_REVOKED') aapiAutoConnect = false;
+                if (code === 'AAPI_ACCESS_REVOKED') aapiAutoConnect = false;
                 if (!Object.hasOwn(messages, code)) throw error;
-                if (code === 'SESSION_REVOKED') {
+                if (code === 'SESSION_REVOKED' || code === 'AAPI_ACCESS_REVOKED') {
                     connection = null;
                     emptySession();
                     renderTree();
@@ -399,7 +567,41 @@
             renderHostLabels();
             dirtyState(dirty);
         }
-        if (pendingClip && connection.sources.length === 1) await choose(connection.sources[0], true);
+        const sources = projectSources();
+        if (host !== 'audivren' && pendingClips.length && sources.length === 1) await choose(sources[0], true);
+    }
+
+    async function refreshAudioMeshDraft() {
+        if (busy) return;
+        busy = true;
+        renderHostLabels();
+        dirtyState(dirty);
+        try {
+            connection = await desktop.desktopMedia('refresh-middleware');
+            const updated = connection.sources.find(item => item.id === source?.id);
+            if (updated) {
+                source = updated;
+                target = { ...target, project: connection.project };
+            } else {
+                source = null;
+                target = null;
+            }
+            if (activeWorkUnitId && !newAssetDestinations().some(item => item.id === activeWorkUnitId)) {
+                activeWorkUnitId = null;
+            }
+            renderTree();
+            render();
+            renderLog(!updated ? () => t('请在左侧选择一个目标工作单元')
+                : connection.write ? undefined : () => t('AudioMesh 授予了只读权限，无法交付素材。'));
+        } catch (error) {
+            handleAapiError(error);
+            renderLog(() => describeError(error));
+            throw error;
+        } finally {
+            busy = false;
+            renderHostLabels();
+            dirtyState(dirty);
+        }
     }
 
     async function disconnect(nextHost = host) {
@@ -417,8 +619,9 @@
                 $('aapiUrl').value = '';
             }
             connection = null;
+            activeWorkUnitId = null;
             expanded.clear();
-            if (nextHost === host) pendingClip = null;
+            if (nextHost === host) pendingClips.length = 0;
             deliveredFile = null;
             aapiAutoConnect = nextHost !== host;
             host = nextHost;
@@ -437,38 +640,45 @@
 
     async function choose(item, force = false) {
         if (busy || (!force && source?.id === item.id)) return;
-        if (!force && dirty && !await confirm(t('切换音频源会丢弃当前编辑。继续？'))) return;
+        const moveDraft = newAssetDraft() && item.new;
+        if (!force && !moveDraft && dirty && !await confirm(t('切换音频源会丢弃当前编辑。继续？'))) return;
         ui.closeDockEditor();
         pause(true);
         busy = true;
         renderHostLabels();
         try {
             const selected = await desktop.desktopMedia('select', { id: item.id });
+            if (selected.connection) connection = selected.connection;
             target = selected;
-            source = item;
-            if (selected.delivery === 'audivren_new') {
-                const bankOptions = [new Option(t('选择 SoundBank'), '')];
-                for (const bank of connection.banks) bankOptions.push(new Option(bank.name, bank.id));
-                $('aapiBank').replaceChildren(...bankOptions);
-                $('aapiBank').disabled = !connection.banks.length;
-                $('aapiAssetName').value = pendingClip?.item?.name || 'SoundBot.wav';
-                tracks = [makeTrack({ label: '轨道 {count}', number: 1 })];
-                selectedTrack = tracks[0].id;
-                selectedClip = null;
-                dirtyState(false);
+            source = connection?.sources?.find(entry => entry.id === item.id) || item;
+            if (newAssetDraft()) {
+                activeWorkUnitId = item.id;
+                if (!moveDraft) {
+                    $('aapiAssetName').value = '';
+                    customAssetName = false;
+                    tracks = [makeTrack({ label: '轨道 {count}', number: 1 })];
+                    selectedTrack = tracks[0].id;
+                    selectedClip = panClip = null;
+                    zoom = 1;
+                    zoomReference = 8;
+                    autoCrossfade = true;
+                    crossfadeCurve = 'equal_power';
+                    $('dawTracks').scrollLeft = 0;
+                    dirtyState(false);
+                }
+                addPendingToDraft();
                 renderTree();
                 render();
-                if (pendingClip) {
-                    addClip(pendingClip.clip, pendingClip.item, true, 0);
-                    pendingClip = null;
+                if (!countClips() && $('bottomStage')?.classList?.contains?.('dock-collapsed')) {
+                    $('btnMiniClose')?.click?.();
                 }
+                renderLog(connection.write ? undefined : () => t('AudioMesh 授予了只读权限，无法交付素材。'));
                 return;
             }
             const mainClip = { id: crypto.randomUUID(), name: selected.name, middleware_token: selected.token,
                 duration: selected.duration, maxDuration: selected.duration, offset: 0, start: 0,
                 gain: 0, fade_in: 0, fade_out: 0 };
             tracks = [makeTrack({ label: '主源', clips: [mainClip] })];
-            if (pendingClip && selected.delivery === 'audivren_replace') tracks[0].mute = true;
             zoom = 1;
             zoomReference = timelineLength();
             autoCrossfade = true;
@@ -479,9 +689,9 @@
             dirtyState(false);
             renderTree();
             render();
-            if (pendingClip) {
-                addClip(pendingClip.clip, pendingClip.item, true, 0);
-                pendingClip = null;
+            if (host !== 'audivren' && pendingClips.length) {
+                const { clip, item: libraryItem } = pendingClips.shift();
+                addClip(clip, libraryItem, true, 0);
             }
             const token = target.token;
             api.get(`/api/v1/middleware/selection/${encodeURIComponent(token)}/waveform`).then(data => {
@@ -492,6 +702,7 @@
                 if (target?.token === token && selected.delivery === 'audivren_replace') renderLog(() => describeError(error));
             });
         } catch (error) {
+            handleAapiError(error);
             if (host === 'audivren') renderLog(() => describeError(error));
             throw error;
         } finally {
@@ -766,7 +977,18 @@
             clip.gain = value;
             dirtyState(true);
         };
-        caption.append(title, gain);
+        const removeBtn = button('×', () => {
+            if (busy) return;
+            pause();
+            track.clips = track.clips.filter(item => item !== clip);
+            if (panClip === clip.id) panClip = null;
+            if (selectedClip === clip.id) selectedClip = null;
+            dirtyState(true);
+            render();
+        }, 'clip-remove');
+        removeBtn.title = t('移除剪辑');
+        removeBtn.setAttribute('aria-label', removeBtn.title);
+        caption.append(title, gain, removeBtn);
         node.append(caption);
         node.oncontextmenu = event => {
             if (!event.target.closest('input')) clipMenu(event, node, clip, track);
@@ -816,8 +1038,9 @@
         endHandle.title = t('裁剪终点');
         fadeInHandle.title = t('淡入 (秒)');
         fadeOutHandle.title = t('淡出 (秒)');
+        const readout = el('span', '', 'clip-drag-readout hidden');
         if (clip.pan?.length || panClip === clip.id) node.append(clipPanEditor(clip, node));
-        node.append(startHandle, endHandle, fadeIn, fadeOut, fadeInHandle, fadeOutHandle);
+        node.append(startHandle, endHandle, fadeIn, fadeOut, fadeInHandle, fadeOutHandle, readout);
         const setFades = () => {
             const incoming = clip.fade_in / clip.duration * 100;
             const outgoing = clip.fade_out / clip.duration * 100;
@@ -833,36 +1056,50 @@
         let gesture;
         let hoveredLane;
         node.onpointerdown = event => {
-            if (event.button !== 0 || busy || event.target.closest('input')) return;
+            if (event.button !== 0 || busy || event.target.closest('input,.clip-remove,.clip-pan-layer.editing')) return;
+            event.preventDefault();
             event.stopPropagation();
+            const kind = event.target.closest('.clip-fade-handle.in') ? 'fade_in'
+                : event.target.closest('.clip-fade-handle.out') ? 'fade_out'
+                : event.target.closest('.clip-trim.left') ? 'trim_start'
+                : event.target.closest('.clip-trim.right') ? 'trim_end'
+                : 'move';
             selectedTrack = track.id;
             selectedClip = clip.id;
             renderControls();
-            gesture = { x: event.clientX, kind: event.target, start: clip.start,
+            gesture = { id: event.pointerId, x: event.clientX, kind, start: clip.start,
                 offset: clip.offset, duration: clip.duration, fade_in: clip.fade_in, fade_out: clip.fade_out,
                 left: lane.getBoundingClientRect().left };
             editingClip = true;
             node.setPointerCapture(event.pointerId);
         };
         node.onpointermove = event => {
-            if (!gesture) return;
+            if (!gesture || event.pointerId !== gesture.id) return;
             const pixels = event.clientX - gesture.x;
             if (Math.abs(pixels) < 2 && !gesture.moved) return;
             if (!gesture.moved) { gesture.moved = true; pause(); }
-            const delta = (pixels + gesture.left - lane.getBoundingClientRect().left) / lane.clientWidth * length;
-            if (gesture.kind === startHandle) {
+            const delta = (pixels + gesture.left - lane.getBoundingClientRect().left) / Math.max(lane.clientWidth, 1) * length;
+            if (gesture.kind === 'trim_start') {
                 const adjusted = limit(startAt(gesture.start + delta) - gesture.start,
                     -Math.min(gesture.start, gesture.offset), gesture.duration - minClip);
                 clip.start = gesture.start + adjusted;
                 clip.offset = gesture.offset + adjusted;
                 clip.duration = gesture.duration - adjusted;
-            } else if (gesture.kind === endHandle) {
+                readout.textContent = fmt(clip.duration);
+                readout.classList.remove('hidden');
+            } else if (gesture.kind === 'trim_end') {
                 clip.duration = limit(startAt(gesture.start + gesture.duration + delta) - gesture.start,
                     minClip, clip.maxDuration - clip.offset);
-            } else if (gesture.kind === fadeInHandle) {
+                readout.textContent = fmt(clip.duration);
+                readout.classList.remove('hidden');
+            } else if (gesture.kind === 'fade_in') {
                 clip.fade_in = limit(gesture.fade_in + delta, 0, clip.duration);
-            } else if (gesture.kind === fadeOutHandle) {
+                readout.textContent = `${t('淡入')} ${number(clip.fade_in, { maximumFractionDigits: 2 })}s`;
+                readout.classList.remove('hidden');
+            } else if (gesture.kind === 'fade_out') {
                 clip.fade_out = limit(gesture.fade_out - delta, 0, clip.duration);
+                readout.textContent = `${t('淡出')} ${number(clip.fade_out, { maximumFractionDigits: 2 })}s`;
+                readout.classList.remove('hidden');
             } else {
                 clip.start = Math.min(86400 - clip.duration, startAt(gesture.start + delta));
                 const next = document.elementFromPoint(event.clientX, event.clientY)?.closest('.track-lane');
@@ -877,14 +1114,16 @@
             node.style.left = `${clip.start / length * 100}%`;
             node.style.width = `${clip.duration / length * 100}%`;
             setFades();
-            if (gesture.kind === startHandle || gesture.kind === endHandle) paint();
+            if (gesture.kind === 'trim_start' || gesture.kind === 'trim_end') paint();
             drawCrossfades(lane, track, length);
         };
         const finish = cancelled => {
             if (!gesture) return;
+            const kind = gesture.kind;
+            const moved = gesture.moved;
             if (cancelled) {
                 for (const key of ['start', 'offset', 'duration', 'fade_in', 'fade_out']) clip[key] = gesture[key];
-            } else if (gesture.moved) {
+            } else if (moved) {
                 const destination = tracks.find(item => item.id === hoveredLane?.dataset.trackId);
                 if (destination && destination !== track) {
                     track.clips = track.clips.filter(item => item !== clip);
@@ -893,13 +1132,19 @@
                 }
                 dirtyState(true);
             }
+            readout.classList.add('hidden');
             hoveredLane?.classList.remove('drop-target');
             gesture = null;
             editingClip = false;
+            if (!cancelled && !moved) {
+                if (kind === 'fade_in') fadeInHandle.focus({ preventScroll: true });
+                else if (kind === 'fade_out') fadeOutHandle.focus({ preventScroll: true });
+                return;
+            }
             render();
         };
-        node.onpointerup = () => finish(false);
-        node.onpointercancel = node.onlostpointercapture = () => finish(true);
+        node.onpointerup = event => { if (gesture?.id === event.pointerId) finish(false); };
+        node.onpointercancel = node.onlostpointercapture = event => { if (gesture?.id === event.pointerId) finish(true); };
         return node;
     }
 
@@ -963,9 +1208,19 @@
     function layoutTimeline() {
         const tracksBox = $('dawTracks');
         const viewport = $('dawRulerViewport');
-        const visibleWidth = viewport.clientWidth - (tracksBox.offsetWidth - tracksBox.clientWidth);
+        if (!target) {
+            tracksBox.style.removeProperty('--lane-width');
+            $('dawRuler').style.removeProperty('--lane-width');
+            tracksBox.scrollLeft = 0;
+            syncRulerScroll();
+            return;
+        }
+        const laneViewport = tracksBox.clientWidth > 168 ? tracksBox.clientWidth - 168 : viewport.clientWidth;
+        const visibleWidth = Math.min(viewport.clientWidth, laneViewport);
         if (visibleWidth < 1) return;
-        const width = `${Math.ceil(visibleWidth * Math.max(1, zoom * timelineLength() / zoomReference))}px`;
+        const scale = Math.max(1, zoom * timelineLength() / zoomReference);
+        const px = scale <= 1.0001 ? Math.floor(visibleWidth) : Math.ceil(visibleWidth * scale);
+        const width = `${Math.max(1, px)}px`;
         tracksBox.style.setProperty('--lane-width', width);
         $('dawRuler').style.setProperty('--lane-width', width);
         syncRulerScroll();
@@ -990,8 +1245,13 @@
     function render() {
         if (editingClip) return;
         closeClipMenu();
-        $('wwiseObjName').textContent = source?.name || t('选择工程音频源');
-        $('wwiseObjPath').textContent = source?.path || '';
+        $('wwiseObjName').textContent = newAssetDraft()
+            ? t('新增素材到「{name}」', { name: source.name }) : source?.name || t('选择工程音频源');
+        $('wwiseObjPath').textContent = target
+            ? [newAssetDraft() ? source.workUnitPath || source.name : source?.path,
+                `${number(target.sample_rate)} Hz · ${t('声道数：{count}', { count: target.channels })} · ${target.bits} bit`
+            ].filter(Boolean).join(' · ')
+            : '';
         $('dawTrackCount').textContent = t('轨道：{count}', { count: tracks.length });
         $('dawDuration').textContent = fmt(duration());
         $('btnAddTrack').disabled = !target || busy;
@@ -1009,6 +1269,41 @@
             ruler.append(marker);
         }
         ruler.append(el('span', null, 'ruler-playhead'));
+        if (!target) {
+            const empty = el('div', null, 'daw-empty-canvas');
+            const actions = el('div', null, 'daw-empty-actions');
+            if (!connection) {
+                const aapi = host === 'audivren';
+                const local = host !== 'wwise';
+                empty.append(el('p', t(aapi
+                    ? 'SoundBot 会自动连接同一账户下运行的 Studio。可在 Studio 的「自动化与 AAPI」中查看接入请求。'
+                    : local ? '选择工程文件及宿主设置中实际使用的素材目录。'
+                        : '在 Wwise 中开启本机 WAAPI，并打开要编辑的工程。')));
+                const openBtn = button(t(aapi ? '连接 AudioMesh' : local ? '打开工程…' : '连接 Wwise'),
+                    () => connect(), 'pill-btn solid');
+                openBtn.disabled = busy;
+                actions.append(openBtn);
+            } else if (host === 'audivren') {
+                empty.append(el('p', t('选择左侧已有素材替换音源，或直接选择下方工作单元新建素材')));
+                for (const dest of newAssetDestinations().slice(0, 8)) {
+                    const quick = button(t('新建到「{name}」', { name: dest.workUnitPath || dest.name }), () => {
+                        activeWorkUnitId = dest.id;
+                        return choose(dest);
+                    }, 'pill-btn');
+                    quick.disabled = busy;
+                    actions.append(quick);
+                }
+            } else {
+                empty.append(el('p', t('从左侧工程树选择音频源开始多轨编辑')));
+            }
+            if (actions.childElementCount) empty.append(actions);
+            $('dawTracks').replaceChildren(empty);
+            layoutTimeline();
+            renderControls();
+            syncTransport();
+            syncDeliveryUI();
+            return;
+        }
         $('dawTracks').replaceChildren(...tracks.map(track => {
             const row = el('div', null, 'daw-track');
             row.classList.toggle('sel', track.id === selectedTrack);
@@ -1057,10 +1352,17 @@
             editEffects.classList.toggle('on', fx.enabled(track.effects).length > 0);
             const removeTrack = button('×', () => {
                 pause();
-                tracks = tracks.filter(item => item !== track);
-                selectedTrack = tracks[0]?.id;
-                selectedClip = null;
-                dirtyState(true);
+                if (tracks.length <= 1) {
+                    track.clips = [];
+                    track.crossfades.clear();
+                    selectedClip = panClip = null;
+                    dirtyState(!newAssetDraft());
+                } else {
+                    tracks = tracks.filter(item => item !== track);
+                    selectedTrack = tracks[0]?.id;
+                    selectedClip = null;
+                    dirtyState(true);
+                }
                 render();
             }, 'track-btn track-remove');
             removeTrack.title = t('移除轨道');
@@ -1086,8 +1388,12 @@
                 renderControls();
                 syncTransport();
             };
-            lane.append(...track.clips.map(clip => clipEditor(clip, track, lane, length)));
-            drawCrossfades(lane, track, length);
+            if (track.clips.length) {
+                lane.append(...track.clips.map(clip => clipEditor(clip, track, lane, length)));
+                drawCrossfades(lane, track, length);
+            } else {
+                lane.append(el('div', t('从下方音效库拖入音频，或点击素材卡片「＋」添加片段'), 'empty-track'));
+            }
             const handle = el('span', null, 'lane-playhead');
             handle.setAttribute('aria-hidden', 'true');
             handle.title = t('拖动播放头');
@@ -1098,27 +1404,28 @@
         layoutTimeline();
         renderControls();
         syncTransport();
+        syncDeliveryUI();
     }
 
     function renderControls() {
         const track = active();
-        $('miniTarget').textContent = track ? `${t('当前轨道')} · ${trackName(track)}` : t('选择音频源后添加轨道');
+        syncDockControls();
         $('inspTrackName').textContent = track ? trackName(track) : '—';
-        $('btnMiniInsert').disabled = !target || !dockSelection?.duration || dockSelection.missing || !track || busy;
-        $('btnMiniSend').disabled = !target || !dockSelection?.duration || dockSelection.missing || busy;
-        document.querySelectorAll('.daw-track').forEach((row, index) => row.classList.toggle('sel', tracks[index]?.id === selectedTrack));
-        document.querySelectorAll('.daw-clip').forEach(node => {
-            const active = node.dataset.clipId === selectedClip;
-            node.classList.toggle('sel', active);
-            node.setAttribute('aria-selected', String(active));
-        });
+        if (typeof document !== 'undefined') {
+            document.querySelectorAll('.daw-track').forEach((row, index) => row.classList.toggle('sel', tracks[index]?.id === selectedTrack));
+            document.querySelectorAll('.daw-clip').forEach(node => {
+                const active = node.dataset.clipId === selectedClip;
+                node.classList.toggle('sel', active);
+                node.setAttribute('aria-selected', String(active));
+            });
+        }
         if (state.workspace === 'wwise') {
             $('inspName').textContent = source?.name || t('选择工程音频源');
             $('inspMeta').textContent = target ? `${number(target.sample_rate)} Hz · ${t('声道数：{count}', { count: target.channels })} · ${target.bits} bit` : '';
             $('inspWwisePath').textContent = source?.path || '—';
             $('wwiseCurrentSource').textContent = source?.name || '—';
             const label = t('轨道效果器');
-            fx.useRack(track?.effects, track ? `${label} · ${trackName(track)}` : label, ({ live } = {}) => {
+            fx.useRack?.(track?.effects, track ? `${label} · ${trackName(track)}` : label, ({ live } = {}) => {
                 if (!tracks.includes(track)) return;
                 if (!live && !state.dockEditing) {
                     renderedMix = null;
@@ -1148,7 +1455,7 @@
         render();
     }
 
-    function addClip(clip, item, newTrack, position = 0) {
+    function addClip(clip, item, newTrack, position = 0, snapPosition = true) {
         if (!target) throw new Error('请先选择工程音频源');
         if (countClips() >= 128) throw new Error('会话最多支持 128 个剪辑');
         let track = active();
@@ -1160,8 +1467,14 @@
         }
         pause();
         const next = { ...clip, id: crypto.randomUUID(), name: item.filename,
-            maxDuration: item.duration, start: startAt(position), peaks: item.peaks };
+            maxDuration: item.duration, start: snapPosition ? startAt(position) : position, peaks: item.peaks };
         track.clips.push(next);
+        if (newAssetDraft() && !customAssetName && countClips() === 1) {
+            const filename = (item.filename || '').replace(/\.[^./\\]+$/, '');
+            const name = (item.user_title || item.title || filename)
+                .replace(/[\x00-\x1f\x7f]/g, '').trim().slice(0, 128);
+            $('aapiAssetName').value = name.replace(/[\uD800-\uDBFF]$/, '');
+        }
         selectedClip = next.id;
         dirtyState(true);
         render();
@@ -1175,14 +1488,45 @@
         }
     }
 
+    function addPendingToDraft() {
+        let end = duration();
+        while (pendingClips.length && countClips() < 128) {
+            const { clip, item } = pendingClips[0];
+            addClip(clip, item, false, end, false);
+            pendingClips.shift();
+            end += clip.duration;
+        }
+    }
+
     function stageClip(clip, item) {
-        if (target) return addClip(clip, item, true);
-        pendingClip = { clip, item };
-        say(t('请选择工程音频源以添加选区'));
+        if (busy) return;
+        if (target) return addClip(clip, item, !newAssetDraft() || countClips() > 0);
+        if (host === 'audivren') {
+            if (pendingClips.length >= 128) throw new Error('会话最多支持 128 个剪辑');
+            pendingClips.push({ clip, item });
+            say(t('请在左侧选择一个目标工作单元'));
+        } else {
+            pendingClips.splice(0, pendingClips.length, { clip, item });
+            say(t('请选择工程音频源以添加选区'));
+        }
+    }
+
+    async function ensureTargetForInsert() {
+        if (target) return true;
+        const destination = readyWorkUnit();
+        if (!destination) {
+            say(t(host === 'audivren' ? '请在左侧选择一个目标工作单元' : '请选择工程音频源以添加选区'));
+            return false;
+        }
+        activeWorkUnitId = destination.id;
+        await choose(destination);
+        return Boolean(target);
     }
 
     function audioDropLane(node) {
-        return state.workspace === 'wwise' && target && !busy ? node?.closest('.track-lane') : null;
+        if (state.workspace !== 'wwise' || busy) return null;
+        if (target) return node?.closest('.track-lane') || node?.closest('#dawTracks');
+        return readyWorkUnit() ? node?.closest('#dawTracks') : null;
     }
 
     function laneTime(lane, x) {
@@ -1191,24 +1535,48 @@
         return box.width ? limit((x - box.left) / box.width * length, 0, length) : 0;
     }
 
-    function dropAudio(edit, node, x) {
-        const lane = audioDropLane(node);
-        if (!lane) return;
-        const position = laneTime(lane, x);
+    async function dropAudio(edit, node, x) {
+        const dropZone = audioDropLane(node);
+        if (!dropZone) return;
         ui.closeDockEditor();
-        selectedTrack = lane.dataset.trackId;
-        addClip(edit.clip, edit.item, false, position);
+        if (!target) {
+            if (!await ensureTargetForInsert()) return;
+            addClip(edit.clip, edit.item, false, 0, false);
+            return;
+        }
+        if (dropZone.classList.contains('track-lane')) {
+            const position = laneTime(dropZone, x);
+            selectedTrack = dropZone.dataset.trackId;
+            addClip(edit.clip, edit.item, false, position);
+        } else {
+            addClip(edit.clip, edit.item, true, 0, false);
+        }
     }
 
-    function insertDock(newTrack, position = state.position) {
-        const edit = ui.wholeDrag(dockSelection);
-        if (edit) addClip(edit.clip, edit.item, newTrack, position);
+    async function insertDockItem(item, newTrack, position = state.position) {
+        const edit = ui.wholeDrag(item);
+        if (!edit || !await ensureTargetForInsert()) return;
+        const at = newAssetDraft() && countClips() === 0 ? 0 : position;
+        addClip(edit.clip, edit.item, newTrack, at);
+    }
+
+    async function insertDock(newTrack, position = state.position) {
+        if (dockSelection) return insertDockItem(dockSelection, newTrack, position);
+    }
+
+    async function insertFromEditor(newTrack) {
+        const edit = ui.editorClip();
+        if (!edit || !await ensureTargetForInsert()) return;
+        const at = newAssetDraft() && countClips() === 0 ? 0 : state.position;
+        ui.closeDockEditor();
+        addClip(edit.clip, edit.item, newTrack, at);
     }
 
     function renderDock() {
         if (ui.draggingAudio) { dockRowsDirty = true; return; }
         dockRowsDirty = false;
         const scroll = $('miniRows').scrollLeft;
+        const canQuickAdd = Boolean((target || readyWorkUnit()) && !busy);
         const nodes = dockItems.map(item => {
             const node = el('div', null, 'mini-row');
             node.classList.toggle('sel', dockSelection?.id === item.id);
@@ -1222,7 +1590,11 @@
             wave.append(canvas);
             if (ui.wholeDrag(item)) ui.bindAudioDrag(wave, () => ui.wholeDrag(item), () => editDockItem(item));
             else wave.setAttribute('aria-label', item.title || item.filename);
-            node.append(info, wave);
+            const quickAdd = button('＋', () => insertDockItem(item, false), 'mini-quick-add');
+            quickAdd.title = t('快速添加到当前轨道');
+            quickAdd.setAttribute('aria-label', `${t('快速添加到当前轨道')} · ${item.title || item.filename}`);
+            quickAdd.disabled = !item.duration || item.missing || !canQuickAdd;
+            node.append(info, wave, quickAdd);
             return node;
         });
         $('miniRows').replaceChildren(...(nodes.length ? nodes : [el('div', t('没有可用素材'), 'mini-empty')]));
@@ -1233,12 +1605,16 @@
         renderControls();
     }
 
-    async function editDockItem(item) {
+    function selectDockItem(item) {
         dockSelection = item;
         $('miniRows').querySelectorAll('.mini-row').forEach((row, index) => {
-            row.classList.toggle('sel', dockItems[index].id === item.id);
+            row.classList.toggle('sel', dockItems[index]?.id === item.id);
         });
         renderControls();
+    }
+
+    async function editDockItem(item) {
+        selectDockItem(item);
         await ui.openDockEditor(item);
     }
 
@@ -1396,36 +1772,48 @@
     }
 
     async function writeback() {
-        if (busy || !target || !dirty) return;
+        if (!canDeliver()) return;
         const project = target.project.name;
         const expectedTarget = target;
         const aapi = host === 'audivren';
+        const adding = newAssetDraft();
+        const deliveryName = adding ? assetName() : '';
         const replace = target.delivery === 'replace';
-        const parameters = { project, name: source.name, rate: target.sample_rate, channels: target.channels, bits: target.bits };
-        const message = t(aapi ? (target.delivery === 'audivren_replace'
-            ? '将混音替换为 {project} 中「{name}」的新音源？'
-            : '将混音作为新素材交付到 {project} 的「{name}」？') : replace
-            ? '将当前混音写回 {project} 中的「{name}」？规格 {rate} Hz、{channels} 声道、{bits} bit。原 WAV 会保留恢复备份。'
-            : '将混音交付到 {project} 的素材目录？新 WAV 为 {rate} Hz、{channels} 声道、{bits} bit，原始素材将保留。', parameters);
-        const warning = replace && target.library_reference ? `\n\n${t('此 WAV 也被音效库引用，写回后试听会读到更新后的音频。')}` : '';
-        if (!await confirm(message + warning)) return;
-        if (busy || expectedTarget !== target) return;
+        if (!adding) {
+            const parameters = { project, name: source.name, asset: deliveryName, rate: target.sample_rate, channels: target.channels, bits: target.bits };
+            const message = t(aapi
+                ? '将混音替换为 {project} 中「{name}」的新音源？'
+                : replace
+                    ? '将当前混音写回 {project} 中的「{name}」？规格 {rate} Hz、{channels} 声道、{bits} bit。原 WAV 会保留恢复备份。'
+                    : '将混音交付到 {project} 的素材目录？新 WAV 为 {rate} Hz、{channels} 声道、{bits} bit，原始素材将保留。', parameters);
+            const warning = replace && target.library_reference ? `\n\n${t('此 WAV 也被音效库引用，写回后试听会读到更新后的音频。')}` : '';
+            if (!await confirm(message + warning)) return;
+            if (!canDeliver() || expectedTarget !== target) return;
+        }
         pause(true);
-        const previous = source;
+        let previous = source;
         busy = true;
         dirtyState(true);
         renderHostLabels();
         renderLog(() => t('正在渲染并验证…'));
         try {
             await fx.finishEditing(tracks.map(track => track.effects));
-            const session = { ...mixRequest(), token: target.token, ...(aapi ? {
-                delivery_name: $('aapiAssetName').value.trim(), bank_id: $('aapiBank').value || null
-            } : {}) };
+            const session = { ...mixRequest(), token: target.token,
+                ...(adding ? { delivery_name: deliveryName } : {}) };
             const result = await desktop.desktopMedia('writeback', session);
             dirtyState(false);
             if (aapi) {
+                if (result.connection) {
+                    connection = result.connection;
+                    const delivered = connection.sources.find(item => item.id === result.asset_id);
+                    if (delivered?.workUnitId) expanded.set(delivered.workUnitId, true);
+                    if (!adding) previous = delivered || previous;
+                }
                 emptySession();
-                renderLog(() => t('已交付到 Studio。可在 Studio 试听、撤销或保存。'));
+                renderTree();
+                renderLog(() => t(result.refresh_required ? '素材已交付。刷新工程后可在列表中查看。'
+                    : adding ? '已导入「{name}」到 AudioMesh。可在 Studio 试听、撤销或保存。'
+                        : '已交付到 Studio。可在 Studio 试听、撤销或保存。', { name: result.name }));
                 say(t('已交付 {name}', { name: result.name }));
             } else if (replace) {
                 emptySession();
@@ -1441,6 +1829,7 @@
                 say(t('已交付 {name}', { name: result.name }));
             }
         } catch (error) {
+            handleAapiError(error);
             renderLog(() => describeError(error));
             throw error;
         } finally {
@@ -1582,7 +1971,14 @@
         on('btnChooseHostProject', () => connect(true));
         on('btnRevealMiddlewareFile', () => deliveredFile && desktop.revealFile(deliveredFile));
         on('btnExportWwise', writeback);
-        $('aapiBank').onchange = () => dirtyState(dirty);
+        on('btnDiscardDraft', async () => {
+            if (busy || !target) return;
+            if (dirty && !await confirm(t('丢弃当前中间件会话中的编辑？'))) return;
+            pendingClips.length = 0;
+            emptySession();
+            renderTree();
+        });
+        $('aapiAssetName').oninput = () => { customAssetName = true; };
         on('btnShowLibrary', () => {
             const clip = active()?.clips.find(item => item.id === selectedClip);
             if (clip?.file_id) return ui.locateLibraryItem(clip.file_id);
@@ -1598,7 +1994,6 @@
             render();
         });
         on('btnMiniInsert', () => insertDock(false));
-        on('btnMiniSend', () => insertDock(true));
         on('btnMiniExpand', async () => {
             await ui.switchWorkspace('library');
             if (dockSelection) await ui.select(dockSelection);
@@ -1612,10 +2007,6 @@
             ui.scheduleMiniPeaks();
         };
         on('btnMiniClose', toggleDock);
-        on('btnMiniLibraryInline', () => {
-            ui.closeDockEditor();
-            if ($('bottomStage').classList.contains('dock-collapsed')) toggleDock();
-        });
         const dockRows = $('miniRows');
         dockRows.addEventListener('wheel', event => {
             const { deltaMode, deltaX, deltaY } = event;
@@ -1648,13 +2039,14 @@
                 attempt(() => ui.setFilter(folder));
             }
         };
-        $('wwiseFilter').oninput = event => {
-            if (event.isComposing) return;
-            if (state.workspace === 'wwise') $('searchInput').value = event.target.value;
+        const applyTreeFilter = () => {
+            if (state.workspace === 'wwise') $('searchInput').value = $('wwiseFilter').value;
             $('wwiseTree').scrollTop = 0;
             filteredExpansion.clear();
             renderTree();
         };
+        $('wwiseFilter').oninput = event => { if (!event.isComposing) applyTreeFilter(); };
+        $('wwiseFilter').addEventListener('compositionend', applyTreeFilter);
         let searchTimer;
         const miniSearch = $('miniSearch');
         const updateSearch = (delay = 160) => {
@@ -1690,7 +2082,7 @@
 
     window.SoundBotTimeline = {
         show: async () => { renderTree(); render(); await loadDock(); }, duration, auditionEnd, renderTree, loadDock, hideDock,
-        hasLibraryClips, discard, stageClip, play, playhead, audioDropLane, dropAudio,
+        hasLibraryClips, discard, stageClip, play, playhead, audioDropLane, dropAudio, insertFromEditor,
         refreshDockRows: () => { if (dockRowsDirty) renderDock(); },
         refreshDockResults: () => { dockQueryKey = null; return loadDock(); },
         isBusy: () => busy,
@@ -1708,7 +2100,7 @@
             if (next) return editDockItem(next);
         },
         step: direction => {
-            const items = connection?.sources || [];
+            const items = projectSources();
             const at = items.findIndex(item => item.id === source?.id);
             const next = items[Math.max(0, Math.min(items.length - 1, at + direction))];
             if (next) return choose(next);

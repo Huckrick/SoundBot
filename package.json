@@ -1,6 +1,6 @@
 {
   "name": "soundbot",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "SoundBot - local-first sound effects library and middleware workspace",
   "main": "main.js",
   "scripts": {
@@ -9,6 +9,7 @@
     "build:mac": "python scripts/build.py --platform macos",
     "build:win": "python scripts/build.py --platform windows",
     "pack": "python scripts/build.py",
+    "pack:rust": "node scripts/pack_rust.mjs",
     "postinstall": "electron-builder install-app-deps",
     "clean": "python scripts/build.py --clean"
   },

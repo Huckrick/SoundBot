@@ -1,0 +1,70 @@
+name: Rust migration contracts
+
+on:
+  pull_request:
+    paths:
+      - "rust-backend/**"
+      - "backend/**"
+      - "main.js"
+      - "scripts/build.py"
+      - "scripts/pack_rust.mjs"
+      - "scripts/verify_rust_release.mjs"
+      - "package.json"
+      - "tests/build/check_rust_backend.py"
+      - ".github/workflows/rust-migration.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      PYTHONUTF8: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: "3.12"
+      - name: Build native worker and prepare backend
+        shell: bash
+        run: |
+          rustup update stable
+          cargo +stable build --locked --manifest-path rust-backend/Cargo.toml
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            export SOUNDBOT_SQLITE_DLL="$(python -c 'import sys; from pathlib import Path; print(Path(sys.base_prefix) / "DLLs" / "sqlite3.dll")')"
+          fi
+          cargo +stable test --locked --manifest-path rust-backend/Cargo.toml
+          python -m pip install --only-binary=av -r backend/requirements.txt
+      - name: Verify snapshot, live catalog, PCM and existing backend contracts
+        shell: bash
+        run: |
+          export SOUNDBOT_NATIVE_FFMPEG_LIBS="$(python - <<'PY'
+          from importlib.metadata import distribution
+          from pathlib import Path
+
+          av = distribution('av')
+          directories = {Path(av.locate_file(file)).parent.resolve() for file in av.files or ()
+                         if file.suffix.lower() in {'.dylib', '.dll'}
+                         and file.name.lower().removeprefix('lib').startswith(('avutil.', 'avutil-'))}
+          (directory,) = directories
+          print(directory)
+          PY
+          )"
+          worker="$PWD/rust-backend/target/debug/soundbot-backend"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            worker="$(cygpath -w "$worker.exe")"
+            export SOUNDBOT_SQLITE_DLL="$(python -c 'import sys; from pathlib import Path; print(Path(sys.base_prefix) / "DLLs" / "sqlite3.dll")')"
+          fi
+          python tests/build/check_rust_backend.py "$worker" --loopback --cargo cargo
+          export SOUNDBOT_RUST_WORKER="$worker"
+          python -m unittest discover -s tests -p 'test_*.py'

@@ -1,0 +1,42 @@
+[package]
+name = "soundbot-backend"
+version = "2.0.1"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
+anyhow = "1.0"
+base64 = "0.22"
+crc32fast = "1.5"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+hound = "3.5"
+http-body-util = "0.1"
+hyper = { version = "1.13", features = ["client", "http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
+icu_properties = { version = "2.4", default-features = false, features = ["compiled_data"] }
+libloading = "0.8"
+miniz_oxide = "0.9"
+percent-encoding = "2"
+png = "0.18"
+quick-xml = "0.42"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
+sha2 = "0.10"
+tokio = { version = "1.54", features = ["fs", "io-util", "net", "rt-multi-thread", "sync", "time"] }
+url = "2.5"
+uuid = { version = "1.29", features = ["v4"] }
+tokio-util = { version = "0.7", features = ["io"] }
+vst3 = { version = "0.3", path = "vendor/vst3" }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSWindow", "NSEvent", "NSResponder", "NSView", "NSGraphics", "NSAppearance", "NSRunningApplication"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSDate", "NSString", "NSGeometry", "NSRunLoop"] }

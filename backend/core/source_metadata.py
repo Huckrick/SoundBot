@@ -14,6 +14,7 @@ import mutagen
 from mutagen.flac import Picture
 from mutagen.id3 import ID3
 from PIL import Image, ImageOps
+from . import rust_worker
 
 _MAX_FIELDS = 128
 _MAX_TEXT = 8192
@@ -268,6 +269,9 @@ def _wave_chunks(source, length):
 
 
 def _wave_details(source, length):
+    native = rust_worker.wave_details(source)
+    if native is not None:
+        return native
     result = {}
     for kind, data in _wave_chunks(source, length):
         if kind == b"ixml":
