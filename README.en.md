@@ -1,73 +1,104 @@
-<p align="center"><img src="assets/soundbot.svg" alt="SoundBot logo" width="112"></p>
+<p align="center">
+  <img src="assets/soundbot.svg" alt="SoundBot logo" width="112">
+</p>
 
 <h1 align="center">SoundBot</h1>
 
-<p align="center"><strong>Local-first sound effects library, multitrack editor, and game audio middleware workspace.</strong><br>Find sounds on disk, audition and edit them in a multitrack timeline, and deliver rendered WAVs to your DAW or game audio middleware.</p>
+<p align="center">
+  <strong>Local-first sound library, multitrack editor, and game audio middleware workspace.</strong><br>
+  Search sounds on disk, audition and shape them with native FFmpeg 8 &amp; VST3 processing, and deliver rendered WAVs straight to your DAW or game audio middleware.
+</p>
 
-<p align="center"><a href="README.md#简体中文">简体中文</a> · <a href="README.ja.md">日本語</a> · <a href="https://github.com/Huckrick/SoundBot/releases/latest">Downloads</a> · <a href="docs/middleware.md#english">Middleware</a> · <a href="docs/automation.md">Automation &amp; MCP</a> · <a href="CHANGELOG.md">Changelog</a> · <a href="LICENSE">GPL-3.0-or-later</a></p>
+<p align="center">
+  <a href="https://github.com/Huckrick/SoundBot/releases/latest"><img src="https://img.shields.io/badge/release-v2.0.1-18181b?style=flat-square&labelColor=09090b" alt="Release v2.0.1"></a>
+  <a href="https://github.com/Huckrick/SoundBot/actions/workflows/validate.yml"><img src="https://img.shields.io/github/actions/workflow/status/Huckrick/SoundBot/validate.yml?branch=main&style=flat-square&label=CI&labelColor=09090b" alt="CI status"></a>
+  <a href="#architecture"><img src="https://img.shields.io/badge/backend-Rust%202024%20%C2%B7%20FFmpeg%208-27272a?style=flat-square&labelColor=09090b" alt="Rust 2024 and FFmpeg 8"></a>
+  <a href="docs/automation.md"><img src="https://img.shields.io/badge/MCP-stdio%20JSON--RPC%202.0-27272a?style=flat-square&labelColor=09090b" alt="MCP Server"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-3f3f46?style=flat-square&labelColor=09090b" alt="GPL-3.0-or-later License"></a>
+</p>
 
-![SoundBot v2.0.1 Dark Liquid Glass library with folder hierarchy, tags, waveforms, and details inspector](docs/images/rust-library.png)
+<p align="center">
+  <a href="README.md#简体中文">简体中文</a> ·
+  <a href="README.ja.md">日本語</a> ·
+  <a href="#download-soundbot">Downloads</a> ·
+  <a href="#workspace-walkthrough">Screenshots</a> ·
+  <a href="docs/middleware.md#english">Middleware</a> ·
+  <a href="docs/automation.md">MCP</a> ·
+  <a href="CHANGELOG.md">Changelog</a>
+</p>
 
-## Downloads and library upgrades
+![SoundBot v2.0.1 Dark Liquid Obsidian Glass library with folder hierarchy, tags, waveforms, region selection, and details inspector](docs/images/rust-library.png)
+
+---
+
+## Why SoundBot
+
+SoundBot brings instant offline sound search, nondestructive waveform & multitrack editing, and direct game-audio middleware delivery together in one pure monochrome desktop workspace:
+
+- **Native Rust 2024 Backend**: Standalone Tokio + Hyper service owns SQLite WAL & FTS5 indexing, metadata, bounded waveform caching, multitrack PCM mixing, WAV rendering, middleware integration, and local MCP automation—zero Python runtime required in production installers.
+- **Instant Local Search & Safe Upgrades**: Search across filenames, descriptions, tags, folders, and UCS categories with Unicode normalization, CJK unigram/bigram indexing, and removable filter chips. Upgrading from schema v0–v8 creates and verifies a `VACUUM INTO` SQLite backup (`soundbot.db.pre-v<N>-to-v9.bak`) before migrating in place.
+- **Native FFmpeg 8 Engine & Isolated VST3 Host**: Pinned FFmpeg 8.1.4 libraries decode WAV, MP3, FLAC, AIFF/AIF, Ogg, M4A, AAC, and WMA, resample cleanly, and compute EBU R128 loudness (`LUFS` / `True Peak` / `LRA`). VST3 effects run in an isolated `soundbot-vst-worker` with native macOS AppKit and Windows Win32 editor windows.
+- **Direct AudioMesh & Wwise Delivery + Scoped MCP**: Layer tracks and send rendered WAVs straight to **AudioMesh Studio** (AAPI v1) or **Wwise** (WAAPI), drag clips directly into any DAW, or authorize AI coding agents over local **STDIO MCP** with per-library and per-folder access control.
+
+---
+
+## Download SoundBot
 
 The current source version is **v2.0.1 (stable)**.
 
-| Platform | Installer |
-| --- | --- |
-| Windows 10 / 11 (x64) | [SoundBot-Setup-2.0.1.exe](https://github.com/Huckrick/SoundBot/releases/download/v2.0.1/SoundBot-Setup-2.0.1.exe) |
-| macOS 14+ (Apple silicon) | [SoundBot-2.0.1-arm64.dmg](https://github.com/Huckrick/SoundBot/releases/download/v2.0.1/SoundBot-2.0.1-arm64.dmg) |
+| Platform | v2.0.1 Installer | Runtime Bundle |
+| --- | --- | --- |
+| **Windows 10 / 11 (x64)** | [SoundBot-Setup-2.0.1.exe](https://github.com/Huckrick/SoundBot/releases/download/v2.0.1/SoundBot-Setup-2.0.1.exe) | Native Rust backend + FFmpeg 8.1.4 DLLs + official SQLite 3.55.0 DLL |
+| **macOS 14+ (Apple silicon)** | [SoundBot-2.0.1-arm64.dmg](https://github.com/Huckrick/SoundBot/releases/download/v2.0.1/SoundBot-2.0.1-arm64.dmg) | Native Rust backend + FFmpeg 8.1.4 dylibs (ad-hoc signed) |
+| **Verification & Sources** | [SHA256SUMS.txt](https://github.com/Huckrick/SoundBot/releases/download/v2.0.1/SHA256SUMS.txt) · [ffmpeg-8.1.4.tar.xz](https://github.com/Huckrick/SoundBot/releases/download/v2.0.1/ffmpeg-8.1.4.tar.xz) | Checksums & corresponding LGPL-2.1 FFmpeg source |
 
-Close SoundBot before updating, then install over the previous stable release. v2.0.1 reuses the stable desktop profile and opens existing schema v9 libraries in place. For schema v0–v8 libraries, the first launch creates and verifies a `VACUUM INTO` SQLite backup (`soundbot.db.pre-v<N>-to-v9.bak`) before upgrading, preserving asset UUIDs, source paths, tags, folder exclusions, and import checkpoints. Original audio files on disk are never moved or modified.
+> Close SoundBot before updating, then install over the previous stable release. Existing schema v9 libraries open in place, schema v0–v8 libraries back up and migrate automatically, and original audio files on disk are never moved or modified. The macOS app is ad-hoc signed and the Windows installer ships unsigned. [Release v2.0.1](https://github.com/Huckrick/SoundBot/releases/tag/v2.0.1)
 
-[Release notes, SHA256SUMS, and FFmpeg 8.1.4 source](https://github.com/Huckrick/SoundBot/releases/tag/v2.0.1) · [All releases](https://github.com/Huckrick/SoundBot/releases)
+---
 
-## Highlights in v2.0.1
+## What's New in v2.0.1
 
-- **Native Rust backend in production.** The standalone Rust 2024 service (`Tokio` + `Hyper`) owns catalog search, indexing, metadata, waveform caching, multitrack PCM mixing, WAV export, middleware delivery, and local MCP automation. Electron 45 remains the desktop shell for UI, native dialogs, DAW drag-out, system credentials, and audio output.
-- **Reliable SQLite WAL + FTS5 search and verified Windows upgrades.** Instant local search supports UCS categories, Unicode normalization, CJK unigram/bigram indexing, and explicit filter chips that stay under your control. Windows installers bundle the checksum-verified official SQLite 3.55.0 x64 DLL (resolving the native open crash previously seen with CPython's bundled SQLite DLL) and pinned FFmpeg 8.1.4 libraries.
-- **Refreshed monochrome Liquid Glass interface.** Redesigned dark and light themes preserve SoundBot's pure monochrome palette with layered glass surfaces, unified pill controls, subtle scrollbars, and consistent inspector spacing across Library, Middleware Workspace, and Settings.
-- **Streamlined AudioMesh AAPI v1 workflow.** Click **`＋`** on any WorkUnit to start a new asset draft, or select an existing asset to load its original source onto the timeline, layer tracks from the docked library, and deliver rendered WAV directly to AudioMesh Studio — no SoundBank picker required in SoundBot, with automatic revision refresh and Studio undo.
-- **Native media engine & isolated VST3 hosting.** Pinned FFmpeg 8.1.4 libraries handle decoding (WAV, MP3, FLAC, AIFF/AIF, Ogg, M4A, AAC, WMA), resampling, and EBU R128 loudness metering; Rust handles mixing, fade curves, crossfades, pan envelopes, multichannel downmix, and PCM WAV export; VST3 plugins run in an isolated worker (`soundbot-vst-worker`) with native macOS AppKit and Windows Win32 editor windows.
+- **Production Rust Desktop Service**: Switched both Windows x64 and macOS arm64 installers to the standalone Rust backend under `com.soundbot.app`, preserving existing profiles and verified on both platforms with empty-`PATH` and installed-app smoke checks.
+- **Verified Windows Old-Library Migration**: Bundled the SHA-256 verified official SQLite 3.55.0 x64 DLL (resolving the native open access violation seen with CPython's SQLite DLL), static-winpthread FFmpeg 8.1.4 ABI-major DLLs, safe Win32 DLL path loading, and canonical Windows folder filtering.
+- **Refreshed Monochrome Liquid Glass UI**: Rebuilt dark (*Liquid Obsidian Glass*) and light (*Liquid Frost Glass*) themes with layered glass depth, unified pill controls, restrained scrollbars, and consistent inspector hierarchy.
+- **Bankless AudioMesh AAPI v1 Workflow**: Click **`＋`** on any WorkUnit to draft a new asset or pick an existing asset to replace its original WAV—without SoundBank coupling inside SoundBot—with automatic source-hash refresh and single-step Undo in Studio.
 
-## Search, audition, and edit
+---
 
-1. **Import without copying.** Add files or folders; SoundBot indexes original paths and keeps your source audio untouched.
-2. **Filter precisely.** Search by filename, title, description, tags, or UCS category, and combine folder, format, channel, and duration filters using removable filter chips.
-3. **Audition and shape.** Inspect waveforms, drag a region selection, tune gain or fades, apply master effects or VST3 plugins, and drag rendered 16-bit or 24-bit PCM WAVs straight into your DAW.
+## Workspace Walkthrough
 
-## Middleware multitrack workspace
+### AudioMesh Multitrack Workspace & Middleware Delivery
+Connect directly to running [AudioMesh Studio](https://github.com/Huckrick/AudioMesh) over local AAPI v1. Click **`＋`** on a WorkUnit to draft a new asset or select an existing asset to load its source WAV onto **Original source**, layer clips from the docked library with fade handles, crossfades, and pan curves, and click **Deliver to AudioMesh**. Also supports **Wwise** WAAPI writeback (with automatic backup recovery) and experimental folder adapters for **FMOD Studio** and **CRI Atom Craft**.
 
-![SoundBot v2.0.1 connected to AudioMesh Studio with a three-track layered mix and docked library](docs/images/rust-audiomesh-workspace.png)
+![SoundBot connected to AudioMesh Studio with a three-track staggered layered mix, fade curves, and docked library](docs/images/rust-audiomesh-workspace.png)
 
-| Target | Workflow |
-| --- | --- |
-| **AudioMesh Studio** | Connect over local AAPI v1. Click **`＋`** on a WorkUnit to draft a new asset, or pick an existing asset to load its original WAV on the **Original source** track. Layer sounds from the docked library, shape fades/crossfades/pan curves, and click **Deliver to AudioMesh**. SoundBank assignment stays in Studio, and every delivery can be undone there. |
-| **Wwise** | Connect to local WAAPI to browse editable Sound SFX sources. Fingerprint-checked mono/stereo PCM WAV writeback keeps a restorable backup. |
-| **FMOD Studio & CRI Atom Craft** | Experimental folder-based adapters render WAV files into a chosen target folder for manual import. |
+### Scoped Local Automation & MCP Server
+In **Settings → Automation & MCP**, enable local automation, choose exact libraries and export directories for each client, and copy the STDIO MCP snippet. Connected clients (`Codex`, `Claude Desktop`, `Antigravity`, `Cursor`) run `get_context` → `search_sounds` → `get_audio_previews` → `render_mix` → `export_audio` (polling async tasks via `get_job`) while keeping local library search 100% offline. [Tool contract & setup](docs/automation.md)
 
-[AudioMesh](https://github.com/Huckrick/AudioMesh) · [Middleware connection & recovery guide](docs/middleware.md#english)
+![SoundBot Dark Liquid Obsidian Glass Automation & MCP settings showing an authorized Codex client](docs/images/rust-automation.png)
 
-## Local Automation & MCP
+### Audition Mastering, Loudness Analysis & Light Theme
+Inspect integrated **LUFS**, **True Peak (dBTP)**, and **LRA** right beside your waveform, engage the built-in **Normalize**, **Parametric EQ**, **Compressor**, **Limiter**, **Reverb**, or third-party **VST3** plug-ins, drag any selected region straight into your DAW, and switch effortlessly between Dark Obsidian Glass and Light Frost Glass.
 
-![SoundBot v2.0.1 Light Liquid Glass Automation & MCP settings with an authorized client](docs/images/rust-automation.png)
+![SoundBot Light Liquid Frost Glass theme showing source EBU R128 loudness analysis, Parametric EQ curve, and active waveform selection](docs/images/rust-light-theme.png)
 
-In **Settings → Automation & MCP**, enable automation access, choose which libraries and output folders a client may use, authorize the client, and copy its STDIO MCP configuration. Keep SoundBot running while the client connects over local STDIO (`get_context` → `search_sounds` → `get_audio_previews` → `render_mix` → `export_audio`, with `get_job` for async render/export tasks). Local library search works completely offline without MCP or external AI providers.
-
-[Automation & MCP contract and setup](docs/automation.md)
+---
 
 ## Architecture
 
-| Layer | Implementation |
+| Layer | Technology & Responsibilities |
 | --- | --- |
-| Desktop shell | **Electron 45** + HTML/CSS/JS renderer with a sandboxed preload bridge for native dialogs, DAW drag-out, credentials, and Chromium audio playback. |
-| Native service | **Rust 2024**, **Tokio**, **Hyper HTTP/1**, and **Serde**, supervised by Electron over an authenticated loopback IPC channel. |
-| Catalog & search | **SQLite** WAL & FTS5 via native SQLite bindings (bundled official SQLite 3.55.0 DLL on Windows), bounded waveform caching, and UCS workbook parsing (**quick-xml** + **miniz_oxide**). |
-| Audio & plugins | Pinned **FFmpeg 8.1.4** dynamic libraries (LGPL-2.1-or-later), Rust multitrack DSP/mixing, **hound** WAV I/O, and an isolated **VST3** worker using vendored Steinberg VST3 ABI bindings. |
-| Integrations | Rust **MCP JSON-RPC over STDIO**, local HTTP for **AudioMesh AAPI v1**, **WebSocket/WAMP** for Wwise WAAPI, folder adapters for FMOD/CRI, and system `curl` for optional external assistant APIs. |
+| **Desktop Shell** | **Electron 45** + HTML/CSS/JS renderer with a sandboxed context bridge for native dialogs, DAW drag-out, platform credentials, and Chromium audio playback. |
+| **Native Service** | **Rust 2024**, **Tokio**, **Hyper HTTP/1**, and **Serde**, supervised by Electron over an authenticated `127.0.0.1` loopback IPC channel. |
+| **Catalog & Search** | **SQLite** WAL & FTS5 via native SQLite bindings (bundled official SQLite 3.55.0 DLL on Windows), bounded waveform cache, and UCS workbook parser (**quick-xml** + **miniz_oxide**). |
+| **Audio & VST3** | Pinned **FFmpeg 8.1.4** dynamic libraries (LGPL-2.1-or-later), Rust multitrack mixing & DSP, **hound** WAV I/O, and isolated **`soundbot-vst-worker`** with vendored Steinberg VST3 ABI bindings. |
+| **Integrations** | Rust **MCP JSON-RPC over STDIO**, local HTTP for **AudioMesh AAPI v1**, **WebSocket/WAMP** for Wwise WAAPI, folder adapters for FMOD/CRI, and system `curl` for optional assistant providers. |
 
-## Build from source
+---
 
-Requires Node.js 24.22.3, Rust 1.100.1, Python 3.12 (for verification scripts), and pinned MiSans fonts. On Windows, compile the native media bundle inside an MSYS2 UCRT64 shell (`make` + `mingw-w64-ucrt-x86_64-gcc`).
+## Build from Source
+
+Requires Node.js 24.22.3, Rust 1.100.1, Python 3.12 (verification tools), and pinned MiSans fonts. On Windows, compile `native-media` inside an MSYS2 UCRT64 shell (`make`, `mingw-w64-ucrt-x86_64-gcc`, `mingw-w64-ucrt-x86_64-winpthreads`).
 
 ```sh
 npm ci --ignore-scripts
@@ -76,8 +107,10 @@ bash scripts/prepare_native_media.sh native-media
 npm run pack:rust -- --release --native-media native-media --out native-package
 ```
 
-`prepare_native_media.sh` verifies the official FFmpeg 8.1.4 tarball (and SQLite 3.55.0 x64 ZIP on Windows) by SHA-256 before building. The macOS app is ad-hoc signed and the Windows installer is unsigned; [native-release.yml](.github/workflows/native-release.yml) installs both packages on matching macOS and Windows runners, tests empty-`PATH` execution, and runs installed-app + old-library upgrade verification.
+[Build & verification workflow](.github/workflows/native-release.yml) · [Middleware guide](docs/middleware.md#english) · [Migration status](MIGRATION_STATUS.md) · [Credits](docs/credits.md)
 
-## Languages & license
+---
 
-SoundBot supports English, 简体中文, 繁體中文, 日本語, Português (Brasil), and Español (**Settings → General → Language**). Maintained by [Huckrick](https://github.com/Huckrick) under [GPL-3.0-or-later](LICENSE). [Credits & notices](docs/credits.md) · [Migration status](MIGRATION_STATUS.md) · [Issues](https://github.com/Huckrick/SoundBot/issues/new/choose)
+## Languages & License
+
+SoundBot includes English, 简体中文, 繁體中文, 日本語, Português (Brasil), and Español (**Settings → General → Language**). Maintained by [Huckrick](https://github.com/Huckrick) under [GPL-3.0-or-later](LICENSE). [Report an issue](https://github.com/Huckrick/SoundBot/issues/new/choose)
