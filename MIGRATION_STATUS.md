@@ -26,3 +26,6 @@
 ## v2.0.1 本机验证
 
 2026-12-13 从 2.0.1 源码重新生成 macOS arm64 Rust 候选包，核对应用版本和签名。通过真实 Electron 界面验证合成素材入库、波形试听、自动化设置和 AudioMesh 测试工程连接，原音源显示在时间线上。新截图均来自该候选包。Windows 清洁安装、原生依赖分发来源与双平台正式切换仍待验证。
+
+- GitHub Actions 的 macOS arm64 Rust 回归已通过。Windows x64 上修复 VST3 模块加载的类型推断后已编译成功；旧库迁移测试 `migration_keeps_v8_backup_and_pending_import_checkpoint` 仍发生 `STATUS_ACCESS_VIOLATION`，单线程复跑也复现。Windows 的后续合同测试和安装验收尚未运行。 [双平台验证](https://github.com/Huckrick/SoundBot/actions/runs/49090851352)
+- 本地 macOS 候选已验证 14 项 Rust 测试、126 项兼容测试，以及真实回环的库搜索、MCP 音频、WAV 渲染导出和原生格式矩阵。Windows 正式安装包仍保留在原有发行通道。
