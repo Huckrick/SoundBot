@@ -350,7 +350,14 @@ impl Bridge {
             Ok(Ok((false, body))) => {
                 Err(serde_json::from_slice(&body).unwrap_or_else(|_| unavailable()))
             }
-            _ => Err(unavailable()),
+            Ok(Err(error)) => {
+                eprintln!("SoundBot MCP bridge: {error:#}");
+                Err(unavailable())
+            }
+            Err(_) => {
+                eprintln!("SoundBot MCP bridge: request timed out");
+                Err(unavailable())
+            }
         }
     }
 
