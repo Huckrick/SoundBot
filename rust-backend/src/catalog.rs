@@ -573,8 +573,34 @@ fn rows(raw: Vec<String>) -> Result<Vec<Value>> {
 }
 
 pub(crate) fn folder_bounds(path: &str) -> (String, String) {
-    let root = path.trim_end_matches('/');
+    let canonical = canonical_folder_filter(path);
+    let root = canonical.trim_end_matches('/');
     (format!("{root}/"), format!("{root}0"))
+}
+
+fn canonical_folder_filter(path: &str) -> String {
+    let candidate = Path::new(path);
+    if candidate.is_absolute()
+        && let Ok(key) = crate::library::folder_key(candidate)
+    {
+        return key;
+    }
+    #[cfg(windows)]
+    {
+        path.to_lowercase().replace('\\', "/")
+    }
+    #[cfg(not(windows))]
+    {
+        let normalized = path.replace('\\', "/");
+        if matches!(
+            normalized.as_bytes(),
+            [b'A'..=b'Z' | b'a'..=b'z', b':', ..]
+        ) {
+            normalized.to_lowercase()
+        } else {
+            normalized
+        }
+    }
 }
 
 fn keyword_expression(input: &str) -> String {
@@ -600,4 +626,22 @@ fn keyword_expression(input: &str) -> String {
         }
     }
     terms.join(" AND ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::folder_bounds;
+
+    #[test]
+    fn folder_bounds_normalizes_windows_drive_case_and_separators() {
+        assert_eq!(
+            folder_bounds(r"D:\Audio\Nested\"),
+            ("d:/audio/nested/".to_owned(), "d:/audio/nested0".to_owned())
+        );
+        #[cfg(not(windows))]
+        assert_eq!(
+            folder_bounds("/opt/demo/SFX/"),
+            ("/opt/demo/SFX/".to_owned(), "/opt/demo/SFX0".to_owned())
+        );
+    }
 }

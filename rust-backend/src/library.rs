@@ -18,6 +18,8 @@ mod legacy;
 mod mutations;
 mod upgrades;
 
+pub(crate) use mutations::folder_key;
+
 const SCHEMA: &str = concat!(
     include_str!("schema_v9.sql"),
     include_str!("catalog_v4.sql"),

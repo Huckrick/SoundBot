@@ -347,7 +347,7 @@ fn optional_text<'a>(object: &'a Value, key: &str) -> Result<Option<&'a str>> {
         .transpose()
 }
 
-pub(super) fn folder_key(path: &Path) -> Result<String> {
+pub(crate) fn folder_key(path: &Path) -> Result<String> {
     ensure!(path.is_absolute(), "An absolute folder path is required");
     let mut physical = PathBuf::new();
     for component in path.components() {
