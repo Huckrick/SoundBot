@@ -79,7 +79,12 @@ def check(executable, root, run_desktop, cargo):
                    "SOUNDBOT_RUST_SNAPSHOT": str(snapshot),
                    "SOUNDBOT_RUST_AUDIO_ROOT": str(assets)}
     if os.name == "nt":
-        environment["SOUNDBOT_SQLITE_DLL"] = str(Path(sys.base_prefix) / "DLLs" / "sqlite3.dll")
+        sqlite = executable.with_name("sqlite3.dll")
+        if sqlite.is_file():
+            environment["SOUNDBOT_SQLITE_DLL"] = str(sqlite)
+        else:
+            assert environment.get("SOUNDBOT_SQLITE_DLL"), "Configure the pinned SQLite DLL for Windows migration tests"
+
     before_db = snapshot.read_bytes()
     before_audio = source.read_bytes()
     asset = queries["中文"]["files"][0]["id"]
@@ -1167,7 +1172,10 @@ def loopback(executable, environment, asset, *, native=False):
                 return urlopen(Request(f"{origin}/api/v1/{path}", headers=headers, data=data), timeout=5)
 
             with request("health") as response:
-                runtime = "rust-native-preview" if native else "rust-probe"
+                if native:
+                    runtime = "rust-native" if executable.with_name("rust-native.json").is_file() else "rust-native-preview"
+                else:
+                    runtime = "rust-probe"
                 assert json.load(response)["runtime"] == runtime
             try:
                 request("projects")

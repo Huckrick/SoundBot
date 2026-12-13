@@ -8,6 +8,7 @@ on:
       - "main.js"
       - "scripts/build.py"
       - "scripts/pack_rust.mjs"
+      - "scripts/prepare_native_media.sh"
       - "scripts/verify_rust_release.mjs"
       - "package.json"
       - "tests/build/check_rust_backend.py"
@@ -41,7 +42,8 @@ jobs:
           rustup update stable
           cargo +stable build --locked --manifest-path rust-backend/Cargo.toml
           if [[ "$RUNNER_OS" == "Windows" ]]; then
-            export SOUNDBOT_SQLITE_DLL="$(python -c 'import sys; from pathlib import Path; print(Path(sys.base_prefix) / "DLLs" / "sqlite3.dll")')"
+            bash scripts/prepare_native_media.sh native-media --sqlite-only
+            export SOUNDBOT_SQLITE_DLL="$(cygpath -aw native-media/sqlite3.dll)"
           fi
           if ! cargo +stable test --locked --manifest-path rust-backend/Cargo.toml; then
             if [[ "$RUNNER_OS" == "Windows" ]]; then
@@ -69,7 +71,7 @@ jobs:
           worker="$PWD/rust-backend/target/debug/soundbot-backend"
           if [[ "$RUNNER_OS" == "Windows" ]]; then
             worker="$(cygpath -w "$worker.exe")"
-            export SOUNDBOT_SQLITE_DLL="$(python -c 'import sys; from pathlib import Path; print(Path(sys.base_prefix) / "DLLs" / "sqlite3.dll")')"
+            export SOUNDBOT_SQLITE_DLL="$(cygpath -aw native-media/sqlite3.dll)"
           fi
           python tests/build/check_rust_backend.py "$worker" --loopback --cargo cargo
           export SOUNDBOT_RUST_WORKER="$worker"
