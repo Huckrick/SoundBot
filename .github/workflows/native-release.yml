@@ -1,0 +1,131 @@
+name: Build and verify Rust installers
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: soundbot-native-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            platform: macos-arm64
+          - os: windows-2025
+            platform: windows-x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.22.3'
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Prepare locked build tools and host verification clients
+        shell: bash
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup default 1.100.1
+          npm ci --ignore-scripts --no-audit
+          python scripts/prepare_misans.py --download
+          python -m pip install --only-binary=av -r backend/requirements.txt
+          node tests/frontend/check_renderer_contract.js
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        id: native_media
+        with:
+          path: native-media
+          key: native-media-${{ matrix.platform }}-${{ hashFiles('scripts/prepare_native_media.sh') }}
+      - uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e
+        if: runner.os == 'Windows' && steps.native_media.outputs.cache-hit != 'true'
+        with:
+          msystem: UCRT64
+          path-type: inherit
+          update: true
+          install: curl make tar xz coreutils mingw-w64-ucrt-x86_64-gcc
+      - name: Compile the macOS native media libraries
+        if: runner.os == 'macOS' && steps.native_media.outputs.cache-hit != 'true'
+        shell: bash
+        run: bash scripts/prepare_native_media.sh native-media
+      - name: Compile the Windows native media libraries
+        if: runner.os == 'Windows' && steps.native_media.outputs.cache-hit != 'true'
+        shell: msys2 {0}
+        run: bash scripts/prepare_native_media.sh native-media
+      - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+        if: steps.native_media.outputs.cache-hit != 'true'
+        with:
+          path: native-media
+          key: ${{ steps.native_media.outputs.cache-primary-key }}
+      - name: Build the production Rust installer
+        shell: bash
+        run: node scripts/pack_rust.mjs --release --native-media native-media --out native-package
+      - name: Install and verify the macOS disk image
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          NO_PROXY: 127.0.0.1,localhost
+        run: |
+          set -euo pipefail
+          dmg="$PWD/native-package/installer/SoundBot-2.0.1-arm64.dmg"
+          mkdir -p "$RUNNER_TEMP/soundbot-mount" "$RUNNER_TEMP/soundbot-installed" release-assets
+          hdiutil verify "$dmg"
+          hdiutil attach -readonly -nobrowse -mountpoint "$RUNNER_TEMP/soundbot-mount" "$dmg"
+          trap 'hdiutil detach "$RUNNER_TEMP/soundbot-mount"' EXIT
+          app="$RUNNER_TEMP/soundbot-installed/SoundBot.app"
+          ditto "$RUNNER_TEMP/soundbot-mount/SoundBot.app" "$app"
+          codesign --verify --deep --strict "$app"
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" = com.soundbot.app
+          test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = 2.0.1
+          node scripts/verify_rust_release.mjs "$app" --runtime-only
+          python tests/build/check_installed_electron.py --require-rust --executable "$app/Contents/MacOS/SoundBot" --fixture-root "$RUNNER_TEMP/installed-fixture" --timeout 100
+          worker="$app/Contents/Resources/backend/soundbot-backend/soundbot-backend"
+          export SOUNDBOT_NATIVE_FFMPEG_LIBS="$(dirname "$worker")/ffmpeg"
+          python tests/build/check_rust_backend.py "$worker" --loopback --cargo cargo
+          cp "$dmg" native-media/sources/ffmpeg-8.1.4.tar.xz release-assets/
+      - name: Install and verify the Windows NSIS executable
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          NO_PROXY: 127.0.0.1,localhost
+        run: |
+          $setup = (Resolve-Path 'native-package/installer/SoundBot-Setup-2.0.1.exe').Path
+          $root = Join-Path $env:RUNNER_TEMP 'soundbot-installed'
+          $installer = Start-Process -FilePath $setup -ArgumentList @('/S', "/D=$root") -Wait -PassThru
+          if ($installer.ExitCode -ne 0) { throw "NSIS exited $($installer.ExitCode)" }
+          $app = Join-Path $root 'SoundBot.exe'
+          if (!(Test-Path $app)) { throw 'Installed SoundBot.exe is missing' }
+          node scripts/verify_rust_release.mjs $root --runtime-only
+          if ($LASTEXITCODE -ne 0) { throw 'Installed Rust verification failed' }
+          python tests/build/check_installed_electron.py --require-rust --executable $app --fixture-root (Join-Path $env:RUNNER_TEMP 'installed-fixture') --timeout 100
+          if ($LASTEXITCODE -ne 0) { throw 'Installed application smoke failed' }
+          $worker = Join-Path $root 'resources/backend/soundbot-backend/soundbot-backend.exe'
+          $env:SOUNDBOT_SQLITE_DLL = Join-Path (Split-Path $worker) 'sqlite3.dll'
+          $env:SOUNDBOT_NATIVE_FFMPEG_LIBS = Join-Path (Split-Path $worker) 'ffmpeg'
+          python tests/build/check_rust_backend.py $worker --loopback --cargo cargo
+          if ($LASTEXITCODE -ne 0) { throw 'Installed Rust migration tests failed' }
+          New-Item -ItemType Directory -Path 'release-assets' -Force | Out-Null
+          Copy-Item $setup 'release-assets/'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: soundbot-verified-${{ matrix.platform }}
+          path: release-assets/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: failure()
+        with:
+          name: soundbot-validation-logs-${{ matrix.platform }}
+          path: ${{ runner.temp }}/installed-fixture/*.log
+          if-no-files-found: ignore

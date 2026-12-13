@@ -23,7 +23,7 @@ const creditLinks = Object.freeze({
   credits: `${projectUrl}/blob/main/docs/credits.md`,
   misans: 'https://hyperos.mi.com/font/en/about/',
   'misans-license': 'https://hyperos.mi.com/font/en/download/',
-  audio: `${projectUrl}/blob/main/tests/build/licenses/THIRD_PARTY_AUDIO_NOTICES.txt`,
+  audio: `${projectUrl}/blob/main/tests/build/licenses/RUST_AUDIO_NOTICES.txt`,
   loudness: 'https://github.com/jiixyj/libebur128/blob/master/COPYING',
   ucs: 'https://universalcategorysystem.com/',
   middleware: `${projectUrl}/blob/main/docs/middleware.md`,
@@ -31,18 +31,21 @@ const creditLinks = Object.freeze({
 });
 
 const rustPreview = !app.isPackaged && process.env.SOUNDBOT_BACKEND === 'rust-preview';
-const rustNative = app.isPackaged
-  ? fs.existsSync(path.join(process.resourcesPath, 'backend', 'soundbot-backend', 'rust-native-preview.json'))
+const nativeMarker = name => fs.existsSync(path.join(process.resourcesPath, 'backend', 'soundbot-backend', `${name}.json`));
+const rustProduction = app.isPackaged && nativeMarker('rust-native');
+const rustNativePreview = app.isPackaged
+  ? nativeMarker('rust-native-preview')
   : process.env.SOUNDBOT_BACKEND === 'rust-native-preview';
+const rustNative = rustProduction || rustNativePreview;
 const rustIntegrated = !rustNative && process.env.SOUNDBOT_BACKEND === 'rust-integrated';
 const sourcePython = rustIntegrated && !app.isPackaged ? process.env.SOUNDBOT_DEV_PYTHON : null;
 const sourceBackend = path.join(__dirname, 'backend', 'main.py');
-const userDataOverride = rustNative
+const userDataOverride = rustNativePreview
   ? process.env.SOUNDBOT_RUST_NATIVE_DATA || path.join(app.getPath('appData'), 'SoundBot Rust Preview')
   : rustPreview || rustIntegrated
     ? fs.mkdtempSync(path.join(os.tmpdir(), 'soundbot-rust-preview-'))
     : process.env.SOUNDBOT_USER_DATA_DIR;
-if (rustNative && !path.isAbsolute(userDataOverride)) throw new Error('SOUNDBOT_RUST_NATIVE_DATA must be absolute');
+if (rustNativePreview && !path.isAbsolute(userDataOverride)) throw new Error('SOUNDBOT_RUST_NATIVE_DATA must be absolute');
 if (userDataOverride && path.isAbsolute(userDataOverride)) {
   fs.mkdirSync(userDataOverride, { recursive: true, mode: 0o700 });
   app.setPath('userData', userDataOverride);
@@ -760,7 +763,7 @@ async function waitForBackendHealth(timeoutMs = 120000) {
           && payload?.audio_decoder_available === true
           && payload?.version === app.getVersion()
           && (!rustPreview || payload?.runtime === 'rust-probe')
-          && (!rustNative || payload?.runtime === 'rust-native-preview')
+          && (!rustNative || payload?.runtime === (rustProduction ? 'rust-native' : 'rust-native-preview'))
         ) {
           return { success: true };
         }
@@ -1116,7 +1119,7 @@ function createWindow() {
     height: 900,
     minWidth: 1200,
     minHeight: 720,
-    title: rustPreview || rustIntegrated || rustNative ? 'SoundBot (Rust Preview)' : 'SoundBot',
+    title: rustPreview || rustIntegrated || rustNativePreview ? 'SoundBot (Rust Preview)' : 'SoundBot',
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,

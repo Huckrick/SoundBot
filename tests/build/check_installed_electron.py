@@ -1172,7 +1172,7 @@ def _stop_process_tree(process: subprocess.Popen) -> None:
         process.kill()
 
 
-def _check_macos_vst_worker(executable: Path, backend: Path) -> None:
+def _check_macos_vst_worker(executable: Path, backend: Path, require_rust: bool) -> None:
     worker = backend.with_name("soundbot-vst-worker")
     if not os.access(worker, os.X_OK):
         raise FileNotFoundError("packaged VST3 worker is missing or not executable")
@@ -1193,9 +1193,12 @@ def _check_macos_vst_worker(executable: Path, backend: Path) -> None:
         if rights.get("com.apple.security.cs.disable-executable-page-protection"):
             raise ValueError(f"executable page protection is disabled: {binary.name}")
 
-    standalone = subprocess.run([str(worker)], capture_output=True, timeout=10)
-    if standalone.returncode != 2:
-        raise ValueError(f"VST3 worker accepted an unscoped startup: {standalone.returncode}")
+    command = [str(worker), "--vst3-worker"] if require_rust else [str(worker)]
+    standalone = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
+    rejected = (standalone.returncode == 1 and b"EOF while parsing" in standalone.stderr
+                if require_rust else standalone.returncode == 2)
+    if not rejected:
+        raise ValueError(f"VST3 worker did not reject empty startup: {standalone.returncode}")
 
 
 def parse_args() -> argparse.Namespace:
@@ -1204,6 +1207,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--fixture-root", required=True, type=Path)
     parser.add_argument("--debug-port", type=int, default=0)
     parser.add_argument("--vst-fixture", type=Path)
+    parser.add_argument("--require-rust", action="store_true")
     parser.add_argument("--timeout", type=int, default=480)
     return parser.parse_args()
 
@@ -1215,10 +1219,13 @@ def main() -> int:
     fixture_root.mkdir(parents=True, exist_ok=True)
     windows = os.name == "nt"
     resources = executable.parent / "resources" if windows else executable.parent.parent / "Resources"
+    audio_notices = (
+        ("RUST_AUDIO_NOTICES.txt", "native-media/FFmpeg-LGPL-2.1.txt", "native-media/FFmpeg-BUILD.txt")
+        if args.require_rust else ("THIRD_PARTY_AUDIO_NOTICES.txt", "ffmpeg/COPYING.LGPLv3", "ffmpeg/COPYING.GPLv3")
+    )
     for relative in (
         "SoundBot.txt", "SoundBot-CREDITS.md", "MiSans-License.pdf",
-        "THIRD_PARTY_AUDIO_NOTICES.txt", "electron/LICENSE",
-        "electron/LICENSES.chromium.html", "ffmpeg/COPYING.LGPLv3", "ffmpeg/COPYING.GPLv3",
+        "electron/LICENSE", "electron/LICENSES.chromium.html", *audio_notices,
     ):
         notice = resources / "licenses" / relative
         if not notice.is_file() or notice.stat().st_size == 0:
@@ -1229,7 +1236,7 @@ def main() -> int:
     if not backend_executable.is_file():
         raise FileNotFoundError(f"installed backend is missing: {backend_executable}")
     if sys.platform == "darwin":
-        _check_macos_vst_worker(executable, backend_executable)
+        _check_macos_vst_worker(executable, backend_executable, args.require_rust)
     if (resources / "models").exists():
         raise ValueError("core installer contains a model directory")
 
@@ -1308,6 +1315,10 @@ def main() -> int:
             deadline = time.monotonic() + args.timeout
             websocket_url, observed_urls = _discover_main_target(port, deadline)
             client = _DevToolsClient(websocket_url, timeout=(args.timeout * 4) + 60)
+            if args.require_rust:
+                runtime = client.evaluate("window.electronAPI.backendAPI.healthCheck()")
+                if runtime.get("runtime") != "rust-native" or runtime.get("version") != "2.0.1":
+                    raise AssertionError(f"Expected the production Rust 2.0.1 backend: {runtime}")
             native_dialogs = [
                 _exercise_native_chooser(
                     client, process.pid, "selectAudioFiles", timeout=45.0

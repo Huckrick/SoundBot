@@ -45,6 +45,18 @@ pub struct Server {
 
 pub(crate) type Reply = Response<UnsyncBoxBody<Bytes, io::Error>>;
 
+pub(crate) fn native_runtime() -> &'static str {
+    static RUNTIME: std::sync::OnceLock<&str> = std::sync::OnceLock::new();
+    RUNTIME.get_or_init(|| {
+        if std::env::current_exe().is_ok_and(|exe| exe.with_file_name("rust-native.json").is_file()) {
+            "rust-native"
+        } else {
+            "rust-native-preview"
+        }
+    })
+}
+
+
 impl Server {
     pub fn new(catalog: Catalog, token: String) -> Result<Self> {
         ensure!(!token.is_empty(), "A desktop token is required");
@@ -61,6 +73,9 @@ impl Server {
     }
 
     pub fn new_native(library: Library, token: String) -> Result<Self> {
+        if native_runtime() == "rust-native" {
+            crate::ffmpeg::require_runtime()?;
+        }
         let mut server = Self::new(
             Catalog::live(library.database(), library.ucs.clone()),
             token,
@@ -149,7 +164,7 @@ impl Server {
                 json!({
                     "status":"healthy","version":env!("CARGO_PKG_VERSION"),"device":"cpu",
                     "model_loaded":false,"audio_decoder_available":true,
-                    "runtime":if self.native.is_some() { "rust-native-preview" } else { "rust-probe" },
+                    "runtime":if self.native.is_some() { native_runtime() } else { "rust-probe" },
                     "wav_preview":true,"read_only":self.native.is_none()
                 }),
             );

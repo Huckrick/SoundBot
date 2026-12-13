@@ -29,9 +29,11 @@ Xiaomi led MiSans Global and produced it with Monotype and Hanyi. The embedded f
 | libebur128 | 实时响度表改编了 K 加权滤波系数计算 / K-weighting filter coefficient calculation adapted for live loudness metering | [Source](https://github.com/jiixyj/libebur128) · [MIT license, © 2011 Jan Kokemüller](https://github.com/jiixyj/libebur128/blob/master/COPYING) |
 | Universal Category System (UCS) | 音效分类字段参考 / Reference for sound effect category fields | [Official UCS reference](https://universalcategorysystem.com/) |
 
-发行包在资源目录的 `licenses` 文件夹内提供本页、SoundBot 许可证、音频组件通知及 Electron、Chromium、FFmpeg 的许可文件。后端的上游许可随对应的依赖清单提供。FFmpeg 的许可取决于各平台打包的二进制及其构建选项。用户安装的 VST3 插件遵循各自许可。 [音频组件许可与对应源码](https://github.com/Huckrick/SoundBot/blob/main/tests/build/licenses/THIRD_PARTY_AUDIO_NOTICES.txt) · [Rust 后端依赖清单](https://github.com/Huckrick/SoundBot/blob/main/rust-backend/Cargo.toml)
+发行包在资源目录的 `licenses` 文件夹内提供本页、SoundBot 许可证、音频组件通知及 Electron、Chromium、FFmpeg 的许可文件。后端的上游许可随对应的依赖清单提供。FFmpeg 的许可取决于各平台打包的二进制及其构建选项。用户安装的 VST3 插件遵循各自许可。 [音频组件许可与对应源码](https://github.com/Huckrick/SoundBot/blob/main/tests/build/licenses/RUST_AUDIO_NOTICES.txt) · [Rust 后端依赖清单](https://github.com/Huckrick/SoundBot/blob/main/rust-backend/Cargo.toml)
 
-The `licenses` folder in the installed resources contains this document, the SoundBot license, audio component notices, and license files for Electron, Chromium, and FFmpeg. Backend dependencies carry their upstream notices in the Rust crate manifest. FFmpeg terms depend on the packaged platform binaries and build options. User-installed VST3 plug-ins have their own licenses. [Audio notices and corresponding source](https://github.com/Huckrick/SoundBot/blob/main/tests/build/licenses/THIRD_PARTY_AUDIO_NOTICES.txt) · [Rust backend manifest](https://github.com/Huckrick/SoundBot/blob/main/rust-backend/Cargo.toml)
+The `licenses` folder in the installed resources contains this document, the SoundBot license, audio component notices, and license files for Electron, Chromium, and FFmpeg. Backend dependencies carry their upstream notices in the Rust crate manifest. FFmpeg terms depend on the packaged platform binaries and build options. User-installed VST3 plug-ins have their own licenses. [Audio notices and corresponding source](https://github.com/Huckrick/SoundBot/blob/main/tests/build/licenses/RUST_AUDIO_NOTICES.txt) · [Rust backend manifest](https://github.com/Huckrick/SoundBot/blob/main/rust-backend/Cargo.toml)
+
+The v2.0.1 Rust installers dynamically load FFmpeg 8.1.4 under LGPL-2.1-or-later. The corresponding source archive is attached to the [v2.0.1 release](https://github.com/Huckrick/SoundBot/releases/tag/v2.0.1), and the build configuration and license are included in the installation.
 
 ## 中间件 / Middleware
 

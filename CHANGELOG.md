@@ -4,14 +4,14 @@ Release history for SoundBot. Download current Windows and macOS installers from
 
 ## [Unreleased] / 未发布
 
-## [2.0.1] - 2026-12-13 (Prerelease / 预发布)
+## [2.0.1] - 2026-12-13
 
 ### Added / 新增
 
 - Add a standalone Rust backend for the Electron desktop. Tokio and Hyper serve catalog, audio, middleware, and automation requests. SQLite and FTS5 maintain local libraries and indexes. / 新增独立 Rust 后端，以 Tokio、Hyper 提供目录、音频、中间件和自动化服务，使用 SQLite 与 FTS5 管理本机资料库和索引。
 - Move audio processing to native FFmpeg 8 and Rust, with a separate VST3 worker. / 音频处理迁移至 FFmpeg 8 和 Rust，VST3 采用独立工作进程。
 - Deliver new assets and replacement WAVs to AudioMesh via AAPI. Refresh the project tree and undo delivery in Studio. / 通过 AAPI 新增或替换 AudioMesh 素材，交付后可刷新工程树并在 Studio 撤销。
-- Keep the Rust candidate isolated from the stable profile while native redistribution inputs and the installed-app matrix are verified. / Rust 候选包与稳定版配置隔离，正式原生依赖分发来源与安装后测试仍在验证。
+- Migrate the stable profile in place with database backups for schemas v0–v8. Use the verified official SQLite 3.55.0 DLL on Windows, resolving an access violation when the runner’s Python SQLite DLL opened a database from Rust. / 正式版沿用原资料库，迁移 v0–v8 时先备份。Windows 使用经核验的 SQLite 3.55.0 官方 DLL，修复 Rust 用 Python 附带的 DLL 打开资料库时的访问冲突。
 
 ## [2.0.0] - 2026-12-12
 

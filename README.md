@@ -5,16 +5,21 @@
 
 ![SoundBot's library with indexed demo audio, waveform audition, and delivery controls](docs/images/rust-library.png)
 
-## Downloads and the Rust transition
+## Downloads and library upgrades
 
-The current source version is **v2.0.1 (prerelease)**.
+The current source version is **v2.0.1 (stable)**.
 
-v2.0.1 is the Rust migration candidate. The desktop renderer still runs in Electron, and the standalone Rust package uses a separate application ID and profile. The Windows x64 and macOS Apple silicon installers on the stable release page use the previously released backend. Stable Rust installers require validated native dependency bundles and the installed-app acceptance matrix. [Stable releases](https://github.com/Huckrick/SoundBot/releases) · [Rust migration status](MIGRATION_STATUS.md)
+| Platform | Installer |
+| --- | --- |
+| Windows 10/11 x64 | [SoundBot-Setup-2.0.1.exe](https://github.com/Huckrick/SoundBot/releases/download/v2.0.1/SoundBot-Setup-2.0.1.exe) |
+| macOS 14+ Apple silicon | [SoundBot-2.0.1-arm64.dmg](https://github.com/Huckrick/SoundBot/releases/download/v2.0.1/SoundBot-2.0.1-arm64.dmg) |
+
+Close SoundBot before updating, then install over the previous stable app. v2.0.1 keeps the stable profile and reads existing schema v9 libraries. For schema v0–v8, the first launch creates a verified SQLite backup before upgrading the library. Original audio files stay where they are. [Release checksums and FFmpeg sources](https://github.com/Huckrick/SoundBot/releases/tag/v2.0.1)
 
 ## What changed in v2.0.1
 
-- **A native backend for the desktop, audio and automation workflows.** The Rust service owns the library database and import jobs, streams previews, reads metadata, renders mixes, exports WAV, and serves the MCP helper and host integrations. The standalone candidate has no bundled CPython runtime. Python still runs comparison tests and the stable build path.
-- **Search and migration.** SQLite WAL and FTS5 back local search, with UCS categories, Unicode normalization, and Chinese single-character and bigram indexes. Library upgrades preserve source paths and IDs and back up the database. Use a copy of a production library for Rust candidate testing.
+- **A native backend for the desktop, audio and automation workflows.** The Rust service owns the library database and import jobs, streams previews, reads metadata, renders mixes, exports WAV, and serves the MCP helper and host integrations. The installation runs with the Rust service and native runtime libraries. Python remains available in the source repository for comparison tests and legacy builds.
+- **Search and migration.** SQLite WAL and FTS5 back local search, with UCS categories, Unicode normalization, and Chinese single-character and bigram indexes. Library upgrades preserve source paths and IDs and back up the database. Windows packages include the pinned SQLite 3.55.0 x64 library used in regression testing.
 - **Native media and effects.** FFmpeg 8 libraries handle decoding, resampling, and loudness filters. Rust handles waveform and metadata processing, PCM WAV export, and timeline mix processing. VST3 effects run in an isolated worker, with macOS AppKit and Windows Win32 adapters for plugin windows.
 - **AudioMesh delivery.** AAPI connects to the current Studio project. Choose a WorkUnit, add clips to a new asset draft, or open an existing asset on the Original source track. Delivery shows the resulting asset in Studio and can be undone there.
 - **Local automation.** The Rust MCP helper reuses the desktop's search, audio preview, render and export services. Grant access only to selected libraries and output folders, and review or revoke clients in Settings.
@@ -42,7 +47,7 @@ The native decoder covers WAV, MP3, FLAC, AIFF and AIF, Ogg, M4A, AAC, and WMA. 
 
 ## Connect an MCP client
 
-![Automation & MCP settings in the standalone Rust candidate](docs/images/rust-automation.png)
+![Automation & MCP settings in SoundBot v2.0.1](docs/images/rust-automation.png)
 
 In **Settings → Automation & MCP**, authorize a client for specific libraries and export folders, then copy the installed configuration. Keep SoundBot open while the client uses the local STDIO helper. A typical workflow is `get_context` → `search_sounds` → `get_audio_previews` → `render_mix` → `export_audio`. Use `get_job` to wait for render and export jobs. Preview audio goes to the connected client, whose model hosting and data policy determine how it is handled. Local search works independently of MCP and external AI providers. [Tool contract and setup](docs/automation.md)
 
@@ -56,17 +61,18 @@ In **Settings → Automation & MCP**, authorize a client for specific libraries 
 | Audio | **FFmpeg 8** dynamic libraries, Rust mixing and built-in effect processing, and **hound** for WAV. The VST3 worker uses the vendored **Steinberg VST3** ABI bindings. |
 | Automation and integrations | Rust **MCP JSON-RPC over STDIO**, local HTTP for **AudioMesh AAPI**, **WebSocket/WAMP** for Wwise WAAPI, and folder-based delivery for FMOD and CRI. The optional assistant uses the system curl for provider HTTPS while keeping library search local. |
 
-## Build the Rust candidate
+## Build the Rust installers
 
-Use Node.js 24, the native Rust toolchain, the verified MiSans assets, and compatible FFmpeg 8 dynamic libraries. Windows x64 additionally needs an FTS5-capable SQLite DLL. Develop and test from an isolated profile.
+Use Node.js 24.22.3, Rust 1.100.1, Python 3 for the verification tools, and the pinned MiSans assets. On Windows, build the media libraries in an MSYS2 UCRT64 shell with GCC. The pinned FFmpeg 8.1.4 source is verified before compilation, and the verified Windows SQLite DLL is bundled with the application.
 
 ```sh
 npm ci --ignore-scripts
-cargo test --locked --manifest-path rust-backend/Cargo.toml
-npm run pack:rust -- --ffmpeg /path/to/ffmpeg8-libraries --out /path/to/new-output-directory
+python scripts/prepare_misans.py --download
+bash scripts/prepare_native_media.sh native-media
+npm run pack:rust -- --release --native-media native-media --out native-package
 ```
 
-On Windows, pass `--sqlite /path/to/sqlite3.dll` as well. The macOS candidate uses ad-hoc signing by default. The packer checks the fonts and runs the bundled backend and VST3 worker with an empty `PATH`. [Build and migration guide](docs/rust-electron-migration.md) · [Production acceptance](PLANS.md)
+The macOS package is ad-hoc signed and the Windows installer is unsigned. The release workflow installs each package on its matching runner, checks the Rust backend with an empty `PATH`, and runs the desktop and catalog migration tests. [Build and verification workflow](.github/workflows/native-release.yml) · [Migration details](MIGRATION_STATUS.md)
 
 ## Languages and license
 

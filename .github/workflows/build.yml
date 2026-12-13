@@ -1,9 +1,6 @@
-name: Build Installers
+name: Rebuild legacy Python installers
 
 on:
-  push:
-    tags:
-      - 'v*'
   workflow_dispatch:
     inputs:
       release_tag:

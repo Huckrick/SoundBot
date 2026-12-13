@@ -28,9 +28,12 @@ def _command(executable, *arguments):
            )}
     flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
     if os.name == "nt" and arguments[0] == "--worker-catalog":
+        configured = os.environ.get("SOUNDBOT_SQLITE_DLL")
         runtime = Path(getattr(sys, "_MEIPASS", Path(sys.base_prefix) / "DLLs"))
-        sqlite = runtime / "sqlite3.dll"
-        if sqlite.is_file():
+        sqlite = Path(configured) if configured else Path(executable).with_name("sqlite3.dll")
+        if not configured and not sqlite.is_file():
+            sqlite = runtime / "sqlite3.dll"
+        if sqlite.is_absolute() and sqlite.is_file():
             env["SOUNDBOT_SQLITE_DLL"] = str(sqlite)
     return [executable, *arguments], {"env": env, "creationflags": flags, "stderr": subprocess.DEVNULL}
 

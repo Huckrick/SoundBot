@@ -140,7 +140,7 @@ async function verifyRuntime(executable, profile) {
 
 async function main([install, evidence]) {
   if (!install || !evidence) {
-    throw new Error('Usage: node scripts/verify_rust_release.mjs INSTALLED_APP TEST_EVIDENCE_JSON|--fingerprint');
+    throw new Error('Usage: node scripts/verify_rust_release.mjs INSTALLED_APP TEST_EVIDENCE_JSON|--runtime-only|--fingerprint');
   }
   const root = resolve(install);
   if (!(await lstat(root)).isDirectory()) throw new Error('Expected the installed application directory');
@@ -153,10 +153,18 @@ async function main([install, evidence]) {
   const bin = process.platform === 'win32' ? 'soundbot-backend.exe' : 'soundbot-backend';
   const executable = join(resources, 'backend', 'soundbot-backend', bin);
   const marker = await readdir(dirname(executable));
-  if (marker.some(name => /preview/i.test(name))) throw new Error('A Rust preview cannot pass release acceptance');
+  if (!marker.includes('rust-native.json') || marker.some(name => /preview/i.test(name))) {
+    throw new Error('A verified production Rust runtime marker is required');
+  }
+  const manifest = JSON.parse(await readFile(join(dirname(executable), 'rust-native.json'), 'utf8'));
+  if (manifest.runtime !== 'rust-native' || manifest.protocol !== 1) throw new Error('Invalid Rust runtime marker');
   const profile = await mkdtemp(join(tmpdir(), 'soundbot-release-check-'));
   try {
     await verifyRuntime(executable, profile);
+    if (evidence === '--runtime-only') {
+      console.log(`Production Rust runtime and installed inventory verified: ${artifactHash}`);
+      return;
+    }
     const results = JSON.parse(await readFile(evidence, 'utf8'));
     const files = results.tests ?? {};
     if (results.platform !== process.platform || results.arch !== process.arch

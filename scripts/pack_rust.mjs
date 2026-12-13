@@ -113,12 +113,23 @@ function macSigningIdentity(notarize) {
 function main() {
   const { values } = parseArgs({ options: {
     ffmpeg: { type: 'string' }, sqlite: { type: 'string' }, out: { type: 'string' },
+    'native-media': { type: 'string' }, release: { type: 'boolean' },
     'stage-only': { type: 'boolean' },
     notarize: { type: 'boolean' },
   } });
   if ((!mac && !windows) || process.arch !== arch) throw new Error('Run on macOS arm64 or Windows x64');
-  if (!values.ffmpeg || !values.out || (windows && !values.sqlite)) {
-    throw new Error('Usage: npm run pack:rust -- --ffmpeg DIRECTORY --out NEW_DIRECTORY [--sqlite DLL] [--stage-only] [--notarize]');
+  if (!values.out || (values.release ? !values['native-media'] : (!values.ffmpeg || (windows && !values.sqlite)))) {
+    throw new Error('For release builds pass --release --native-media DIRECTORY --out NEW_DIRECTORY. For previews pass --ffmpeg DIRECTORY and --sqlite DLL on Windows.');
+  }
+  const media = values.release ? resolve(values['native-media']) : null;
+  const ffmpeg = media ? join(media, 'ffmpeg') : resolve(values.ffmpeg);
+  const sqlite = windows ? (media ? join(media, 'sqlite3.dll') : resolve(values.sqlite)) : null;
+  if (media) {
+    const ffmpegSource = join(media, 'sources', 'ffmpeg-8.1.4.tar.xz');
+    const hash = createHash('sha256').update(readFileSync(ffmpegSource)).digest('hex');
+    if (hash !== '8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac') {
+      throw new Error('FFmpeg sources do not match the pinned release');
+    }
   }
   if (values.notarize && (!mac || values['stage-only'])) throw new Error('--notarize requires a macOS app build');
   if (values.notarize && !environment.APPLE_KEYCHAIN_PROFILE
@@ -140,9 +151,10 @@ function main() {
     copyFileSync(join(root, 'rust-backend', 'target', target, 'release', binary), join(bundle, binary));
     copyFileSync(join(bundle, binary), join(bundle, `soundbot-vst-worker${suffix}`));
     stageLicenses(bundle);
-    if (windows) copyFileSync(resolve(values.sqlite), join(bundle, 'sqlite3.dll'));
-    copyLibraries(resolve(values.ffmpeg), join(bundle, 'ffmpeg'));
-    writeJson(join(bundle, 'rust-native-preview.json'), { runtime: 'rust-native-preview', protocol: 1 });
+    if (sqlite) copyFileSync(sqlite, join(bundle, 'sqlite3.dll'));
+    copyLibraries(ffmpeg, join(bundle, 'ffmpeg'));
+    const runtime = values.release ? 'rust-native' : 'rust-native-preview';
+    writeJson(join(bundle, `${runtime}.json`), { runtime, protocol: 1 });
     runtimeCheck(bundle, join(staging, 'backend-profile'));
     if (values['stage-only']) {
       console.log(bundle);
@@ -157,9 +169,16 @@ function main() {
     const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
     const config = pkg.build;
     const output = join(out, 'installer');
-    config.appId = 'com.soundbot.app.rust-preview';
-    config.productName = 'SoundBot Rust Preview';
-    config.artifactName = 'SoundBot-Rust-Preview-${version}-${arch}.${ext}';
+    if (values.release) {
+      config.artifactName = windows ? 'SoundBot-Setup-${version}.${ext}' : 'SoundBot-${version}-${arch}.${ext}';
+      config.extraResources = config.extraResources.filter(item => !['licenses/ffmpeg', 'licenses/THIRD_PARTY_AUDIO_NOTICES.txt'].includes(item.to));
+      config.extraResources.push({ from: join(media, 'licenses'), to: 'licenses/native-media' });
+      config.extraResources.push({ from: 'tests/build/licenses/RUST_AUDIO_NOTICES.txt', to: 'licenses/RUST_AUDIO_NOTICES.txt' });
+    } else {
+      config.appId = 'com.soundbot.app.rust-preview';
+      config.productName = 'SoundBot Rust Preview';
+      config.artifactName = 'SoundBot-Rust-Preview-${version}-${arch}.${ext}';
+    }
     config.electronDist = join(electron, 'dist');
     config.directories.output = output;
     config.extraResources.find(item => item.to === 'backend/soundbot-backend').from = bundle;
@@ -170,11 +189,11 @@ function main() {
     const configPath = join(out, 'electron-builder.json');
     writeJson(configPath, config);
     run(node, [join(root, 'node_modules', 'electron-builder', 'cli.js'), '--config', configPath,
-      ...(windows ? ['--win', '--x64'] : ['--dir', '--mac', '--arm64']),
+      ...(windows ? ['--win', '--x64'] : [...(values.release ? [] : ['--dir']), '--mac', '--arm64']),
     ]);
     const evidence = readdirSync(output).filter(name => windows ? /-unpacked$/.test(name) : /^mac/.test(name));
     if (evidence.length !== 1) throw new Error('Missing unpacked native Electron application');
-    const app = windows ? join(output, evidence[0]) : join(output, evidence[0], 'SoundBot Rust Preview.app');
+    const app = windows ? join(output, evidence[0]) : join(output, evidence[0], `${config.productName}.app`);
     const resources = windows ? join(app, 'resources') : join(app, 'Contents', 'Resources');
     runtimeCheck(join(resources, 'backend', 'soundbot-backend'), join(staging, 'packaged-profile'));
     if (mac) {
@@ -183,8 +202,10 @@ function main() {
         run('/usr/bin/xcrun', ['stapler', 'validate', app]);
         run('/usr/sbin/spctl', ['--assess', '--type', 'execute', '--verbose', app]);
       }
-      run('/usr/bin/ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', app,
-        join(output, `SoundBot-Rust-Preview-${pkg.version}-arm64.zip`)]);
+      if (!values.release) {
+        run('/usr/bin/ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', app,
+          join(output, `SoundBot-Rust-Preview-${pkg.version}-arm64.zip`)]);
+      }
     }
     console.log(output);
   } finally {

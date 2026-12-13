@@ -102,3 +102,9 @@
 - The catalog restart test now waits for the old Tokio runtime to shut down before reopening the profile. Native Rust tests passed (14 passed, 4 additional fixture tests are run through the integration harness). Renderer contract checks passed.
 - The native package still has the preview profile and application ID. Release acceptance requires independently pinned native dependency artifacts and the clean-install and host matrix on the target platforms.
 - The first GitHub macOS Rust migration run passed. The Windows runner exposed an ambiguous `libloading` conversion in the VST3 module loader. The Windows branch now declares the common library handle type explicitly and is being rechecked.
+
+## 2026-12-13 | SoundBot 2.0.1 stable Rust promotion
+
+- Isolated the Windows crash to `sqlite3_open_v2` with the runner's CPython SQLite DLL. The same v8 migration test passed against the checksum-verified SQLite 3.55.0 x64 DLL from SQLite upstream, including pre-upgrade snapshot and import checkpoint resume.
+- The stable Electron package uses `com.soundbot.app` and the original profile directory. Its bundled backend reports the production Rust runtime. The isolated preview remains a separate build mode.
+- macOS and Windows build pinned FFmpeg 8.1.4 shared libraries from verified source. The app includes the build configuration and LGPL notice. The source tarball accompanies the installers. Windows includes the upstream SQLite DLL. Desktop smoke tests verify the actual installed application and run native migration and audio contracts against its bundled backend.
