@@ -1,4 +1,4 @@
-"""SoundBot client for the local Audivren Authoring API."""
+"""SoundBot client for the local AudioMesh Authoring API."""
 from __future__ import annotations
 
 import asyncio
@@ -24,7 +24,7 @@ _UPLOAD_LIMIT = 64 * 1024 * 1024
 _SOURCE_LIMIT = 256 * 1024 * 1024
 _MAX_RESULTS = 20_000
 _LOCAL_CLIENT_ID = uuid4().hex
-_BUNDLE_ID = "com.astresonic.audivren.studio"
+_BUNDLE_ID = "com.astresonic.audiomesh.studio"
 _SESSION_ID = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")
 _ENDPOINT = re.compile(r"http://127\.0\.0\.1:[0-9]{1,5}/aapi/v1/?")
 _TOKEN = re.compile(r"[0-9a-f]{64}")
@@ -102,7 +102,7 @@ def _read(response):
 
 
 def _registry() -> Path:
-    override = os.environ.get("AUDIVREN_AAPI_REGISTRY")
+    override = os.environ.get("AUDIOMESH_AAPI_REGISTRY")
     if override:
         return Path(override)
     if sys.platform == "darwin":
@@ -211,7 +211,7 @@ async def connect(url: str, token: str) -> tuple[Connection, dict]:
         }
     connection.banks = [{"id": item["uuid"], "name": item["name"]} for item in banks]
     return connection, {
-        "host": "audivren", "project": connection.public, "sources": list(connection.targets.values()),
+        "host": "audiomesh", "project": connection.public, "sources": list(connection.targets.values()),
         "banks": connection.banks, "write": info["write"], "endpoint": connection.endpoint,
     }
 
@@ -300,7 +300,7 @@ async def deliver(connection, target, tracks, duration, name, bank_id):
                             yield block
                     response = await client.post(f"{connection.endpoint}/media", content=blocks(), headers={
                         "Content-Length": str(byte_count), "Content-Type": "audio/wav",
-                        "X-Audivren-Filename": "soundbot.wav",
+                        "X-AudioMesh-Filename": "soundbot.wav",
                     }, timeout=75)
                 receipt = _read(response)
             operation = {"uploadId": receipt["uploadId"]}
@@ -322,5 +322,5 @@ async def deliver(connection, target, tracks, duration, name, bank_id):
         raise ValueError("AAPI_CONNECTION_FAILED") from error
     if not target["new"]:
         target["hash"] = receipt["sourceHash"]
-    return {"status": "audivren_delivered", "name": name or target["name"], "revision": result["revision"],
+    return {"status": "audiomesh_delivered", "name": name or target["name"], "revision": result["revision"],
             "objects": result["results"]}

@@ -3,8 +3,8 @@ SoundBot native audio notices
 
 This software dynamically loads FFmpeg 8.1.4, built from unmodified source
 under LGPL-2.1-or-later. The license and configuration are in native-media/.
-Corresponding source is available from the SoundBot v2.0.1 Release assets:
-https://github.com/Huckrick/SoundBot/releases/tag/v2.0.1
+Corresponding source is available from the SoundBot v2.0.2 Release assets:
+https://github.com/Huckrick/SoundBot/releases/tag/v2.0.2
 Upstream project: https://ffmpeg.org/
 
 On Windows, SoundBot loads the official SQLite 3.55.0 x64 library (public

@@ -33,13 +33,13 @@ Xiaomi led MiSans Global and produced it with Monotype and Hanyi. The embedded f
 
 The `licenses` folder in the installed resources contains this document, the SoundBot license, audio component notices, and license files for Electron, Chromium, and FFmpeg. Backend dependencies carry their upstream notices in the Rust crate manifest. FFmpeg terms depend on the packaged platform binaries and build options. User-installed VST3 plug-ins have their own licenses. [Audio notices and corresponding source](https://github.com/Huckrick/SoundBot/blob/main/tests/build/licenses/RUST_AUDIO_NOTICES.txt) · [Rust backend manifest](https://github.com/Huckrick/SoundBot/blob/main/rust-backend/Cargo.toml)
 
-The v2.0.1 Rust installers dynamically load FFmpeg 8.1.4 under LGPL-2.1-or-later. The corresponding source archive is attached to the [v2.0.1 release](https://github.com/Huckrick/SoundBot/releases/tag/v2.0.1), and the build configuration and license are included in the installation.
+The v2.0.2 Rust installers dynamically load FFmpeg 8.1.4 under LGPL-2.1-or-later. The corresponding source archive is attached to the [v2.0.2 release](https://github.com/Huckrick/SoundBot/releases/tag/v2.0.2), and the build configuration and license are included in the installation.
 
 ## 中间件 / Middleware
 
 工作台支持 AudioMesh AAPI、Wwise WAAPI、FMOD Studio 和 CRI Atom Craft 工程联动。AudioMesh 通过本机 AAPI 直接读取和交付音频，Wwise 使用 WAAPI 连接当前工程，FMOD Studio 和 CRI Atom Craft 通过素材目录交付。用户自行安装宿主，产品名称和商标归各权利人所有。 [工作台支持范围](https://github.com/Huckrick/SoundBot/blob/main/docs/middleware.md)
 
-The workspace integrates with AudioMesh AAPI, Wwise WAAPI, FMOD Studio, and CRI Atom Craft. AudioMesh connects directly over local AAPI for audio import and replacement, Wwise connects to the current project through WAAPI, and FMOD Studio and CRI Atom Craft receive files through their asset folders. Users install the host applications separately. Product names and trademarks belong to their respective owners. [AudioMesh Studio](https://github.com/Huckrick/Audivren) · [Wwise Authoring API](https://www.audiokinetic.com/en/library/edge/?source=SDK&id=waapi.html) · [FMOD Studio asset management](https://www.fmod.com/docs/2.04/studio/managing-assets.html) · [CRI Atom Craft materials](https://game.criware.jp/manual/adx2_tool_en/latest/criatom_tools_atomcraft_material_create.html)
+The workspace integrates with AudioMesh AAPI, Wwise WAAPI, FMOD Studio, and CRI Atom Craft. AudioMesh connects directly over local AAPI for audio import and replacement, Wwise connects to the current project through WAAPI, and FMOD Studio and CRI Atom Craft receive files through their asset folders. Users install the host applications separately. Product names and trademarks belong to their respective owners. [AudioMesh Studio](https://github.com/Huckrick/AudioMesh) · [Wwise Authoring API](https://www.audiokinetic.com/en/library/edge/?source=SDK&id=waapi.html) · [FMOD Studio asset management](https://www.fmod.com/docs/2.04/studio/managing-assets.html) · [CRI Atom Craft materials](https://game.criware.jp/manual/adx2_tool_en/latest/criatom_tools_atomcraft_material_create.html)
 
 ## 社区 / Community
 

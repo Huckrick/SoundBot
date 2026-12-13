@@ -60,7 +60,7 @@ impl Workspace {
     }
 
     fn details(&self) -> Result<Value> {
-        Ok(json!({"host":"audivren","project":self.public()?,
+        Ok(json!({"host":"audiomesh","project":self.public()?,
             "sources":self.targets,"objects":self.objects,"banks":self.banks,
             "write":self.writable,"endpoint":self.endpoint}))
     }
@@ -364,8 +364,8 @@ impl Workspace {
                 Err(error) => return Err(error),
             }
         };
-        let mut public = json!({"token":token,"name":target["name"],"project":self.public()?,"host":"audivren",
-            "delivery":if selection.is_some() {"audivren_replace"} else {"audivren_new"},
+        let mut public = json!({"token":token,"name":target["name"],"project":self.public()?,"host":"audiomesh",
+            "delivery":if selection.is_some() {"audiomesh_replace"} else {"audiomesh_new"},
             "duration":selection.as_ref().map_or(0.0,|selection|selection.duration),
             "sample_rate":target["rate"].as_u64().unwrap_or(48_000),"channels":target["channels"].as_u64().unwrap_or(2),"bits":24});
         if refreshed {
@@ -675,7 +675,7 @@ impl Workspace {
             .flatten()
             .find(|item| item["kind"] == "assets")
             .and_then(|asset| asset["uuid"].as_str());
-        let mut answer = json!({"status":"audivren_delivered","name":name,
+        let mut answer = json!({"status":"audiomesh_delivered","name":name,
             "revision":result["revision"],"objects":result["results"],"asset_id":asset_id});
         if !new
             && let Some(item) = self
@@ -789,7 +789,7 @@ impl Drop for TempMedia {
 }
 
 fn registry() -> Result<PathBuf> {
-    if let Some(value) = std::env::var_os("AUDIVREN_AAPI_REGISTRY") {
+    if let Some(value) = std::env::var_os("AUDIOMESH_AAPI_REGISTRY") {
         let path = PathBuf::from(value);
         ensure!(path.is_absolute(), "AAPI_STUDIO_UNAVAILABLE");
         return Ok(path);
@@ -804,7 +804,7 @@ fn registry() -> Result<PathBuf> {
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")))
         .context("AAPI_STUDIO_UNAVAILABLE")?;
-    Ok(root.join("com.astresonic.audivren.studio").join("aapi"))
+    Ok(root.join("com.astresonic.audiomesh.studio").join("aapi"))
 }
 
 fn port(endpoint: &str) -> Result<u16> {
@@ -868,7 +868,7 @@ impl Connection {
                 .header(header::CONTENT_TYPE, content_type)
                 .header(header::CONTENT_LENGTH, length);
             if path == "media" {
-                request = request.header("x-audivren-filename", "soundbot.wav");
+                request = request.header("x-audiomesh-filename", "soundbot.wav");
             }
             let response = sender.send_request(request.body(body)?).await?;
             Ok(Self {

@@ -373,8 +373,8 @@ def _renderer_smoke_expression(
     wma_path = json.dumps(str(wma_fixture.resolve()), ensure_ascii=False)
     timeout_ms = max(30_000, int(timeout_seconds * 1000))
     hosts = ["wwise"]
-    if (REPO_ROOT / "backend" / "core" / "audivren.py").is_file():
-        hosts.append("audivren")
+    if (REPO_ROOT / "backend" / "core" / "audiomesh.py").is_file():
+        hosts.append("audiomesh")
     hosts.extend(("fmod", "cri"))
     expected_hosts = json.dumps(hosts)
     return f"""
@@ -634,7 +634,7 @@ def _renderer_smoke_expression(
     await until(() => document.getElementById('middlewareSettingsHost').value === host && !hostSelector.disabled,
       `middleware host ${{host}}`);
     const exportLabel = SoundBotI18n.t(host === 'wwise' ? '渲染并导回 Wwise'
-      : host === 'audivren' ? '交付到 AudioMesh' : '渲染新 WAV');
+      : host === 'audiomesh' ? '交付到 AudioMesh' : '渲染新 WAV');
     if (document.getElementById('btnExportWwise').textContent !== exportLabel) {{
       throw new Error(`incorrect delivery mode for ${{host}}`);
     }}
@@ -1274,7 +1274,7 @@ def main() -> int:
             "APPDATA": str(appdata),
             "LOCALAPPDATA": str(local_appdata),
             "SOUNDBOT_USER_DATA_DIR": str(user_data),
-            "AUDIVREN_AAPI_REGISTRY": str(fixture_root / "aapi-registry"),
+            "AUDIOMESH_AAPI_REGISTRY": str(fixture_root / "aapi-registry"),
             "NO_PROXY": "127.0.0.1,localhost",
             "no_proxy": "127.0.0.1,localhost",
             "ELECTRON_ENABLE_LOGGING": "true",

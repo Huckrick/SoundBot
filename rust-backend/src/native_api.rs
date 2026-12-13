@@ -217,7 +217,7 @@ impl Native {
                         "runtime":crate::server::native_runtime(),
                         "catalog":true,"file_management":true,"database_upgrades":true,"audio_editor":true,
                         "mcp":true,"assistant":true,"artwork":crate::ffmpeg::available().unwrap_or(false),
-                        "vst3":true,"middleware":true,"fmod":true,"cri":true,"audivren":true,"wwise":true,
+                        "vst3":true,"middleware":true,"fmod":true,"cri":true,"audiomesh":true,"wwise":true,
                     }),
                 ));
             }
@@ -1968,7 +1968,7 @@ mod tests {
                     .dispatch(call(
                         Method::POST,
                         "/api/v1/middleware/connect",
-                        json!({"host":"audivren","url":format!("http://127.0.0.1:{port}/aapi/v1"),"access_token":token}),
+                        json!({"host":"audiomesh","url":format!("http://127.0.0.1:{port}/aapi/v1"),"access_token":token}),
                     ))
                     .await,
             )

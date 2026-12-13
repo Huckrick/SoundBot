@@ -4,6 +4,16 @@ Release history for SoundBot. Download current Windows and macOS installers from
 
 ## [Unreleased] / 未发布
 
+## [2.0.2] - 2026-12-14
+
+### Changed / 变更
+
+- Align SoundBot's AudioMesh AAPI v1 client with **AudioMesh Studio v0.4.1**: discover local sessions under `com.astresonic.audiomesh.studio/aapi` (override via `AUDIOMESH_AAPI_REGISTRY`), send `X-AudioMesh-Filename` for WAV uploads, and switch internal middleware host and delivery identifiers from legacy `audivren` to `audiomesh` while seamlessly migrating saved `localStorage` host preferences. / 将 SoundBot 的 AudioMesh AAPI v1 客户端全面对齐 **AudioMesh Studio v0.4.1**：从 `com.astresonic.audiomesh.studio/aapi`（支持 `AUDIOMESH_AAPI_REGISTRY` 覆盖）发现本机 Studio 会话、上传 WAV 时发送 `X-AudioMesh-Filename` 请求头，并将内部中间件宿主与交付标识从遗留 `audivren` 统一为 `audiomesh`（自动迁移既有 `localStorage` 宿主偏好）。
+
+### Fixed / 修复
+
+- Update Windows automation security checks to tolerate elevated `TokenOwner` SIDs when validating local credentials, and fix the AudioMesh repository link in `docs/credits.md`. / 修复 Windows 提权运行时自动化凭据校验遇到 `TokenOwner` SID 的兼容性问题，并修正 `docs/credits.md` 中的 AudioMesh 仓库链接。
+
 ## [2.0.1] - 2026-12-13
 
 ### Added / 新增

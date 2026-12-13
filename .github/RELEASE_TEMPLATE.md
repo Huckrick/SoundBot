@@ -1,23 +1,23 @@
 # SoundBot
 
-**Version / 版本:** 2.0.1<br>
+**Version / 版本:** 2.0.2<br>
 **Status / 状态:** Stable / 稳定版<br>
 
-## SoundBot v2.0.1
+## SoundBot v2.0.2
 
-The Windows x64 and macOS Apple silicon installers now run the native Rust backend under the existing SoundBot desktop application ID (`com.soundbot.app`), paired with a refreshed monochrome Liquid Glass interface.
+SoundBot v2.0.2 aligns local middleware discovery and WAV delivery with **AudioMesh Studio v0.4.1**'s pure AudioMesh AAPI v1 protocol and carries forward the native Rust backend and elevated Windows automation security fix.
 
-- **Verified old-library upgrades.** Schema v9 opens in place. For schemas v0–v8, first launch writes and verifies a `VACUUM INTO` SQLite backup before upgrading. Windows bundles the checksum-verified official SQLite 3.55.0 x64 DLL (fixing the native open crash seen with CPython's SQLite DLL) and pinned FFmpeg 8.1.4 ABI-major DLLs.
-- **Native audio, catalog & VST3.** Rust handles FTS5 search, indexing, metadata, waveforms, multitrack mixing, rendering, and WAV export; FFmpeg 8.1.4 supplies native decoding, resampling, and loudness analysis; VST3 runs in an isolated worker.
-- **AudioMesh & Automation / MCP.** Click `＋` on a WorkUnit to draft a new asset or edit an existing source without SoundBank coupling in SoundBot, and authorize scoped local MCP clients in Settings.
+- **AudioMesh v0.4.1 AAPI v1 Alignment.** Automatically discovers running AudioMesh Studio sessions under `com.astresonic.audiomesh.studio/aapi` (`AUDIOMESH_AAPI_REGISTRY`), uploads rendered WAVs with `X-AudioMesh-Filename`, and unifies internal middleware host identifiers to `audiomesh` (while seamlessly migrating saved host preferences).
+- **Windows Elevated Automation Security Fix.** Handles elevated Windows `TokenOwner` SIDs cleanly during local automation and MCP security checks.
+- **Native Rust Backend, FFmpeg 8 & Verified Upgrades.** Standalone Rust service with verified official SQLite 3.55.0 x64 DLL on Windows, pinned FFmpeg 8.1.4 ABI-major libraries, isolated VST3 worker, and automatic verified `VACUUM INTO` backups for schema v0–v8 library upgrades.
 
 ### Downloads / 下载
 
-- **Windows 10/11 x64:** `SoundBot-Setup-2.0.1.exe`
-- **macOS 14+ Apple silicon:** `SoundBot-2.0.1-arm64.dmg`
+- **Windows 10/11 x64:** `SoundBot-Setup-2.0.2.exe`
+- **macOS 14+ Apple silicon:** `SoundBot-2.0.2-arm64.dmg`
 - **Checksums / 校验清单:** `SHA256SUMS.txt`
 - **Corresponding FFmpeg source / FFmpeg 源码:** `ffmpeg-8.1.4.tar.xz` (LGPL-2.1-or-later; license and build configuration are included inside the installation).
 
 The macOS application is ad-hoc signed. The Windows installer ships unsigned.
 
-[README](https://github.com/Huckrick/SoundBot/tree/v2.0.1) · [Automation & MCP](https://github.com/Huckrick/SoundBot/blob/v2.0.1/docs/automation.md) · [Native build workflow](https://github.com/Huckrick/SoundBot/blob/v2.0.1/.github/workflows/native-release.yml) · [GNU GPL v3 or later](https://github.com/Huckrick/SoundBot/blob/v2.0.1/LICENSE)
+[README](https://github.com/Huckrick/SoundBot/tree/v2.0.2) · [Automation & MCP](https://github.com/Huckrick/SoundBot/blob/v2.0.2/docs/automation.md) · [Native build workflow](https://github.com/Huckrick/SoundBot/blob/v2.0.2/.github/workflows/native-release.yml) · [GNU GPL v3 or later](https://github.com/Huckrick/SoundBot/blob/v2.0.2/LICENSE)

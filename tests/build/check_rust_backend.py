@@ -1053,6 +1053,7 @@ def check_live_audiomesh(request, header, directory, library_asset):
             assert self.headers["Authorization"] == f"Bearer {token}"
             data = self.rfile.read(int(self.headers["Content-Length"]))
             if self.path == "/aapi/v1/media":
+                assert self.headers.get("X-AudioMesh-Filename") == "soundbot.wav"
                 assert data[:4] == b"RIFF"
                 self.send_fixture({"uploadId": upload, "sourceHash": sha256(data).hexdigest()})
                 return
@@ -1115,7 +1116,7 @@ def check_live_audiomesh(request, header, directory, library_asset):
         listener.start()
         try:
             with request("middleware/connect", header, {
-                "host": "audivren", "url": f"http://127.0.0.1:{studio.server_port}/aapi/v1", "access_token": token,
+                "host": "audiomesh", "url": f"http://127.0.0.1:{studio.server_port}/aapi/v1", "access_token": token,
             }) as response:
                 project = json.load(response)
             assert project["objects"]["Foley"]["id"] == unit

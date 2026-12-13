@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Huckrick/SoundBot/releases/latest"><img src="https://img.shields.io/badge/release-v2.0.1-18181b?style=flat-square&labelColor=09090b" alt="Release v2.0.1"></a>
+  <a href="https://github.com/Huckrick/SoundBot/releases/latest"><img src="https://img.shields.io/badge/release-v2.0.2-18181b?style=flat-square&labelColor=09090b" alt="Release v2.0.2"></a>
   <a href="https://github.com/Huckrick/SoundBot/actions/workflows/validate.yml"><img src="https://img.shields.io/github/actions/workflow/status/Huckrick/SoundBot/validate.yml?branch=main&style=flat-square&label=CI&labelColor=09090b" alt="CI status"></a>
   <a href="#architecture"><img src="https://img.shields.io/badge/backend-Rust%202024%20%C2%B7%20FFmpeg%208-27272a?style=flat-square&labelColor=09090b" alt="Rust 2024 and FFmpeg 8"></a>
   <a href="docs/automation.md"><img src="https://img.shields.io/badge/MCP-stdio%20JSON--RPC%202.0-27272a?style=flat-square&labelColor=09090b" alt="MCP Server"></a>
@@ -27,7 +27,7 @@
   <a href="CHANGELOG.md">Changelog</a>
 </p>
 
-![SoundBot v2.0.1 Dark Liquid Obsidian Glass library with folder hierarchy, tags, waveforms, region selection, and details inspector](docs/images/rust-library.png)
+![SoundBot v2.0.2 Dark Liquid Obsidian Glass library with folder hierarchy, tags, waveforms, region selection, and details inspector](docs/images/rust-library.png)
 
 ---
 
@@ -44,24 +44,23 @@ SoundBot brings instant offline sound search, nondestructive waveform & multitra
 
 ## Download SoundBot
 
-The current source version is **v2.0.1 (stable)**.
+The current source version is **v2.0.2 (stable)**.
 
-| Platform | v2.0.1 Installer | Runtime Bundle |
+| Platform | v2.0.2 Installer | Runtime Bundle |
 | --- | --- | --- |
-| **Windows 10 / 11 (x64)** | [SoundBot-Setup-2.0.1.exe](https://github.com/Huckrick/SoundBot/releases/download/v2.0.1/SoundBot-Setup-2.0.1.exe) | Native Rust backend + FFmpeg 8.1.4 DLLs + official SQLite 3.55.0 DLL |
-| **macOS 14+ (Apple silicon)** | [SoundBot-2.0.1-arm64.dmg](https://github.com/Huckrick/SoundBot/releases/download/v2.0.1/SoundBot-2.0.1-arm64.dmg) | Native Rust backend + FFmpeg 8.1.4 dylibs (ad-hoc signed) |
-| **Verification & Sources** | [SHA256SUMS.txt](https://github.com/Huckrick/SoundBot/releases/download/v2.0.1/SHA256SUMS.txt) · [ffmpeg-8.1.4.tar.xz](https://github.com/Huckrick/SoundBot/releases/download/v2.0.1/ffmpeg-8.1.4.tar.xz) | Checksums & corresponding LGPL-2.1 FFmpeg source |
+| **Windows 10 / 11 (x64)** | [SoundBot-Setup-2.0.2.exe](https://github.com/Huckrick/SoundBot/releases/download/v2.0.2/SoundBot-Setup-2.0.2.exe) | Native Rust backend + FFmpeg 8.1.4 DLLs + official SQLite 3.55.0 DLL |
+| **macOS 14+ (Apple silicon)** | [SoundBot-2.0.2-arm64.dmg](https://github.com/Huckrick/SoundBot/releases/download/v2.0.2/SoundBot-2.0.2-arm64.dmg) | Native Rust backend + FFmpeg 8.1.4 dylibs (ad-hoc signed) |
+| **Verification & Sources** | [SHA256SUMS.txt](https://github.com/Huckrick/SoundBot/releases/download/v2.0.2/SHA256SUMS.txt) · [ffmpeg-8.1.4.tar.xz](https://github.com/Huckrick/SoundBot/releases/download/v2.0.2/ffmpeg-8.1.4.tar.xz) | Checksums & corresponding LGPL-2.1 FFmpeg source |
 
-> Close SoundBot before updating, then install over the previous stable release. Existing schema v9 libraries open in place, schema v0–v8 libraries back up and migrate automatically, and original audio files on disk are never moved or modified. The macOS app is ad-hoc signed and the Windows installer ships unsigned. [Release v2.0.1](https://github.com/Huckrick/SoundBot/releases/tag/v2.0.1)
+> Close SoundBot before updating, then install over the previous stable release. Existing schema v9 libraries open in place, schema v0–v8 libraries back up and migrate automatically, and original audio files on disk are never moved or modified. The macOS app is ad-hoc signed and the Windows installer ships unsigned. [Release v2.0.2](https://github.com/Huckrick/SoundBot/releases/tag/v2.0.2)
 
 ---
 
-## What's New in v2.0.1
+## What's New in v2.0.2
 
-- **Production Rust Desktop Service**: Switched both Windows x64 and macOS arm64 installers to the standalone Rust backend under `com.soundbot.app`, preserving existing profiles and verified on both platforms with empty-`PATH` and installed-app smoke checks.
-- **Verified Windows Old-Library Migration**: Bundled the SHA-256 verified official SQLite 3.55.0 x64 DLL (resolving the native open access violation seen with CPython's SQLite DLL), static-winpthread FFmpeg 8.1.4 ABI-major DLLs, safe Win32 DLL path loading, and canonical Windows folder filtering.
-- **Refreshed Monochrome Liquid Glass UI**: Rebuilt dark (*Liquid Obsidian Glass*) and light (*Liquid Frost Glass*) themes with layered glass depth, unified pill controls, restrained scrollbars, and consistent inspector hierarchy.
-- **Bankless AudioMesh AAPI v1 Workflow**: Click **`＋`** on any WorkUnit to draft a new asset or pick an existing asset to replace its original WAV—without SoundBank coupling inside SoundBot—with automatic source-hash refresh and single-step Undo in Studio.
+- **AudioMesh v0.4.1 AAPI v1 Alignment**: Updated local Studio session discovery (`com.astresonic.audiomesh.studio/aapi`, `AUDIOMESH_AAPI_REGISTRY`), WAV upload header (`X-AudioMesh-Filename`), and internal middleware host identifiers to pure **AudioMesh** (automatically migrating saved host preferences).
+- **Windows Elevated Automation Fix**: Fixed Windows credential ownership validation when running under elevated `TokenOwner` SIDs.
+- **Production Rust Desktop Service & Verified Upgrades**: Native Rust 2024 backend with official SQLite 3.55.0 x64 DLL on Windows, pinned FFmpeg 8.1.4 ABI-major libraries, isolated VST3 worker, monochrome Liquid Glass UI, and bankless AudioMesh WorkUnit `＋` asset delivery.
 
 ---
 

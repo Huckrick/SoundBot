@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 const expected = ['catalog', 'file_management', 'database_upgrades', 'audio_decoder', 'audio_editor',
-  'mcp', 'assistant', 'artwork', 'vst3', 'wwise', 'audivren', 'fmod', 'cri'];
+  'mcp', 'assistant', 'artwork', 'vst3', 'wwise', 'audiomesh', 'fmod', 'cri'];
 const external = ['electron', 'no_python_process_trace', 'clean_install', 'old_library_upgrade',
   'mcp_audio_export', 'assistant_provider', 'vst3_host', 'middleware_hosts', 'daw_drag_out'];
 

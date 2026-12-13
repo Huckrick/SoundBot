@@ -1789,7 +1789,7 @@ function setupIpcHandlers() {
       if (action === 'connect') {
         const host = data.host;
         let selection;
-        if (host === 'audivren') {
+        if (host === 'audiomesh') {
           selection = { url: data.url, access_token: data.accessToken };
         } else if (host === 'wwise') {
           selection = { url: data.url };

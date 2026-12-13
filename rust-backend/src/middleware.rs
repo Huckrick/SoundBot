@@ -18,13 +18,13 @@ use crate::server::{Reply, error, reply_json};
 const MAX_SOURCES: usize = 20_000;
 const MAX_ENTRIES: usize = 100_000;
 
-mod audivren;
+mod audiomesh;
 mod waapi;
 mod wwise;
 
 enum Workspace {
     Folder(FolderWorkspace),
-    Audivren(audivren::Workspace),
+    AudioMesh(audiomesh::Workspace),
     Wwise(wwise::Workspace),
 }
 
@@ -43,7 +43,7 @@ pub struct Selection {
     duration: f64,
     rate: u32,
     channels: u16,
-    _lease: Option<Arc<audivren::TempMedia>>,
+    _lease: Option<Arc<audiomesh::TempMedia>>,
 }
 
 struct FolderWorkspace {
@@ -125,7 +125,7 @@ impl Middleware {
                 }
                 Ok(workspace.selected.clone())
             }
-            Some(Workspace::Audivren(workspace)) => workspace.selected(),
+            Some(Workspace::AudioMesh(workspace)) => workspace.selected(),
             Some(Workspace::Wwise(workspace)) => workspace.selected(),
             None => Ok(None),
         }
@@ -178,7 +178,7 @@ impl Middleware {
             .active
             .lock()
             .map_err(|_| anyhow::anyhow!("Middleware state unavailable"))?;
-        let Some(Workspace::Audivren(workspace)) = active.as_mut() else {
+        let Some(Workspace::AudioMesh(workspace)) = active.as_mut() else {
             anyhow::bail!("SESSION_REVOKED");
         };
         let result = workspace.refresh_details();
@@ -201,16 +201,16 @@ impl Middleware {
             .active
             .lock()
             .map_err(|_| anyhow::anyhow!("Middleware state unavailable"))?;
-        if host == "audivren" {
+        if host == "audiomesh" {
             let previous = match active.as_ref() {
-                Some(Workspace::Audivren(workspace)) => Some(workspace),
+                Some(Workspace::AudioMesh(workspace)) => Some(workspace),
                 _ => None,
             };
             let profile = self.library.database().parent().and_then(Path::parent);
-            let result = audivren::Workspace::connect(profile, payload, previous);
+            let result = audiomesh::Workspace::connect(profile, payload, previous);
             match result {
                 Ok((workspace, response)) => {
-                    *active = Some(Workspace::Audivren(workspace));
+                    *active = Some(Workspace::AudioMesh(workspace));
                     return Ok(response);
                 }
                 Err(error) => {
@@ -303,7 +303,7 @@ impl Middleware {
             .map_err(|_| anyhow::anyhow!("Middleware state unavailable"))?;
         let active = match active.as_mut().context("Open a middleware project first")? {
             Workspace::Folder(workspace) => workspace,
-            Workspace::Audivren(workspace) => return workspace.select(id),
+            Workspace::AudioMesh(workspace) => return workspace.select(id),
             Workspace::Wwise(workspace) => return workspace.select(&self.library, id),
         };
         active.verify()?;
@@ -356,7 +356,7 @@ impl Middleware {
             .map_err(|_| anyhow::anyhow!("Middleware state unavailable"))?;
         let active = match active.as_mut().context("Open a middleware project first")? {
             Workspace::Folder(workspace) => workspace,
-            Workspace::Audivren(workspace) => return workspace.deliver(catalog, payload),
+            Workspace::AudioMesh(workspace) => return workspace.deliver(catalog, payload),
             Workspace::Wwise(workspace) => {
                 return workspace.deliver(&self.library, catalog, payload);
             }

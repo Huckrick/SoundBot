@@ -5,8 +5,9 @@
     const { waveform } = window.SoundBotRenderer;
     const fx = window.SoundBotEffects;
     const { t, number, describeError, setText } = window.SoundBotI18n;
-    const hosts = Object.freeze({ wwise: 'Wwise', audivren: 'AudioMesh', fmod: 'FMOD Studio', cri: 'CRI Atom Craft' });
-    const savedHost = localStorage.getItem('soundbot-middleware-host');
+    const hosts = Object.freeze({ wwise: 'Wwise', audiomesh: 'AudioMesh', fmod: 'FMOD Studio', cri: 'CRI Atom Craft' });
+    const rawSavedHost = localStorage.getItem('soundbot-middleware-host');
+    const savedHost = rawSavedHost === 'audivren' ? 'audiomesh' : rawSavedHost;
     let host = Object.hasOwn(hosts, savedHost) ? savedHost : 'wwise';
     let connection;
     let deliveredFile;
@@ -59,9 +60,9 @@
     const active = () => tracks.find(track => track.id === selectedTrack);
     const countClips = () => tracks.reduce((count, track) => count + track.clips.length, 0);
     const hasLibraryClips = () => Boolean(pendingClips.length || tracks.some(track => track.clips.some(clip => clip.file_id)));
-    const newAssetDraft = () => target?.delivery === 'audivren_new';
-    const projectSources = () => (connection?.sources || []).filter(item => host !== 'audivren' || !item.new);
-    const newAssetDestinations = () => host === 'audivren' ? (connection?.sources || []).filter(item => item.new) : [];
+    const newAssetDraft = () => target?.delivery === 'audiomesh_new';
+    const projectSources = () => (connection?.sources || []).filter(item => host !== 'audiomesh' || !item.new);
+    const newAssetDestinations = () => host === 'audiomesh' ? (connection?.sources || []).filter(item => item.new) : [];
     const readyWorkUnit = () => {
         const destinations = newAssetDestinations();
         if (!destinations.length) return null;
@@ -72,7 +73,7 @@
         const solo = tracks.some(track => track.solo && !track.mute);
         const audible = tracks.some(track => !track.mute && (!solo || track.solo) && track.clips.length);
         const missingUnit = Boolean(newAssetDraft() && !newAssetDestinations().some(item => item.id === source?.id));
-        const readOnly = Boolean(host === 'audivren' && connection && !connection.write);
+        const readOnly = Boolean(host === 'audiomesh' && connection && !connection.write);
         const ready = Boolean(dirty && target && !busy && audible && !missingUnit && !readOnly);
         let reason = '';
         if (readOnly) reason = t('Studio 当前为只读权限，请在 Studio 的「自动化与 AAPI」中允许写入后刷新');
@@ -90,7 +91,7 @@
 
     function syncDeliveryUI() {
         const readiness = deliverReadiness();
-        const aapi = host === 'audivren';
+        const aapi = host === 'audiomesh';
         const local = host !== 'wwise';
         const deliverText = t(aapi ? (newAssetDraft() ? '交付新素材' : '交付到 AudioMesh') : local ? '渲染新 WAV' : '渲染并导回 Wwise');
         const btn = $('btnExportWwise');
@@ -250,14 +251,14 @@
             if (item) {
                 node.setAttribute('aria-selected', String(source?.id === item.id));
                 node.classList.toggle('sel', source?.id === item.id);
-            } else if (host === 'audivren' && metadata?.type === 'WorkUnit' && metadata?.id) {
+            } else if (host === 'audiomesh' && metadata?.type === 'WorkUnit' && metadata?.id) {
                 const isDraftTarget = newAssetDraft() && source?.workUnitId === metadata.id;
                 node.classList.toggle('draft-target', isDraftTarget);
                 node.setAttribute('aria-selected', String(isDraftTarget));
             }
             node.title = path;
             node.onfocus = () => { treeFocus = index; };
-            const unitDestination = !item && host === 'audivren' && metadata?.type === 'WorkUnit' && metadata?.id
+            const unitDestination = !item && host === 'audiomesh' && metadata?.type === 'WorkUnit' && metadata?.id
                 ? newAssetDestinations().find(dest => dest.id === `new:${metadata.id}`) : null;
             node.onclick = () => {
                 treeFocus = index;
@@ -352,7 +353,7 @@
         if (treeRows.length) {
             root.scrollTop = Math.min(root.scrollTop, Math.max(0, treeRows.length * treeRowHeight - root.clientHeight));
             drawTree();
-        } else if (connection && host === 'audivren' && newAssetDestinations().length) {
+        } else if (connection && host === 'audiomesh' && newAssetDestinations().length) {
             const dest = newAssetDestinations()[0];
             const wrap = el('div', null, 'wwise-tree-note');
             const action = button(`＋ ${t('新建素材')}`, () => choose(dest), 'ghost-btn');
@@ -440,7 +441,7 @@
             $(id).disabled = busy;
         }
         $('waapiSettings').classList.toggle('hidden', local);
-        const aapi = host === 'audivren';
+        const aapi = host === 'audiomesh';
         $('aapiConnection').classList.toggle('hidden', !aapi || !!connection);
         $('aapiDelivery').classList.toggle('hidden', !aapi || !newAssetDraft());
         $('btnChooseHostProject').classList.toggle('hidden', !local || aapi);
@@ -464,7 +465,7 @@
     }
 
     function renderLog(render) {
-        setText($('middlewareLogText'), render || (() => t(host === 'audivren'
+        setText($('middlewareLogText'), render || (() => t(host === 'audiomesh'
             ? '点击左侧工作单元「＋」新建素材，或选择已有素材替换音源。' : host === 'wwise'
                 ? '多轨修改只保存在会话中；确认后点击“渲染并导回 Wwise”替换目标源 WAV。'
                 : '多轨修改只保存在会话中。渲染后请在宿主中导入新素材。')));
@@ -472,7 +473,7 @@
     }
 
     function handleAapiError(error) {
-        if (host !== 'audivren') return;
+        if (host !== 'audiomesh') return;
         const code = error?.code || error?.message;
         if (code === 'SESSION_REVOKED' || code === 'AAPI_ACCESS_REVOKED') {
             if (code === 'AAPI_ACCESS_REVOKED') aapiAutoConnect = false;
@@ -483,16 +484,16 @@
     }
 
     function connectAapiWhenAvailable() {
-        if (host === 'audivren' && state.workspace === 'wwise' && aapiAutoConnect
+        if (host === 'audiomesh' && state.workspace === 'wwise' && aapiAutoConnect
             && !connection && !busy && !autoConnecting && !dirty && !$('aapiManualConnection').open) {
             attempt(() => connect(false, true));
         }
     }
 
     async function connect(pick = false, automatic = false) {
-        if (!pick && !automatic && host === 'audivren' && newAssetDraft()) return refreshAudioMeshDraft();
+        if (!pick && !automatic && host === 'audiomesh' && newAssetDraft()) return refreshAudioMeshDraft();
         if (automatic) {
-            if (busy || autoConnecting || connection || dirty || host !== 'audivren') return;
+            if (busy || autoConnecting || connection || dirty || host !== 'audiomesh') return;
             autoConnecting = true;
             try {
                 let result;
@@ -506,7 +507,7 @@
                     if (code === 'AAPI_ACCESS_REVOKED') throw new Error('Studio 已撤销 SoundBot 的接入权限。');
                     throw error;
                 }
-                if (!result || host !== 'audivren' || connection) return;
+                if (!result || host !== 'audiomesh' || connection) return;
                 expanded.clear();
                 connection = result;
                 $('aapiUrl').value = result.endpoint;
@@ -527,7 +528,7 @@
         renderHostLabels();
         $('wwiseConnText').textContent = t(host === 'wwise' ? '正在连接 WAAPI…' : '正在打开工程…');
         try {
-            const settings = host === 'audivren'
+            const settings = host === 'audiomesh'
                 ? { url: $('aapiUrl').value.trim(), accessToken: $('aapiToken').value.trim() }
                 : { url: $('waapiUrl').value.trim() };
             let result;
@@ -541,7 +542,7 @@
                     SESSION_REVOKED: 'Studio 工程会话已结束，请重新连接。',
                 };
                 const code = Object.hasOwn(messages, error?.code) ? error.code : error?.message;
-                if (host !== 'audivren') throw error;
+                if (host !== 'audiomesh') throw error;
                 if (code === 'AAPI_ACCESS_REVOKED') aapiAutoConnect = false;
                 if (!Object.hasOwn(messages, code)) throw error;
                 if (code === 'SESSION_REVOKED' || code === 'AAPI_ACCESS_REVOKED') {
@@ -554,7 +555,7 @@
             if (!result) return;
             if (connection?.project?.path !== result.project?.path || connection?.project?.id !== result.project?.id) expanded.clear();
             connection = result;
-            if (host === 'audivren') {
+            if (host === 'audiomesh') {
                 $('aapiUrl').value = result.endpoint;
                 $('aapiToken').value = '';
             }
@@ -568,7 +569,7 @@
             dirtyState(dirty);
         }
         const sources = projectSources();
-        if (host !== 'audivren' && pendingClips.length && sources.length === 1) await choose(sources[0], true);
+        if (host !== 'audiomesh' && pendingClips.length && sources.length === 1) await choose(sources[0], true);
     }
 
     async function refreshAudioMeshDraft() {
@@ -614,7 +615,7 @@
         renderHostLabels();
         try {
             if (connection) await desktop.desktopMedia('disconnect');
-            if (host === 'audivren') {
+            if (host === 'audiomesh') {
                 $('aapiToken').value = '';
                 $('aapiUrl').value = '';
             }
@@ -689,7 +690,7 @@
             dirtyState(false);
             renderTree();
             render();
-            if (host !== 'audivren' && pendingClips.length) {
+            if (host !== 'audiomesh' && pendingClips.length) {
                 const { clip, item: libraryItem } = pendingClips.shift();
                 addClip(clip, libraryItem, true, 0);
             }
@@ -699,11 +700,11 @@
                 mainClip.peaks = data.peaks;
                 render();
             }).catch(error => {
-                if (target?.token === token && selected.delivery === 'audivren_replace') renderLog(() => describeError(error));
+                if (target?.token === token && selected.delivery === 'audiomesh_replace') renderLog(() => describeError(error));
             });
         } catch (error) {
             handleAapiError(error);
-            if (host === 'audivren') renderLog(() => describeError(error));
+            if (host === 'audiomesh') renderLog(() => describeError(error));
             throw error;
         } finally {
             busy = false;
@@ -1273,7 +1274,7 @@
             const empty = el('div', null, 'daw-empty-canvas');
             const actions = el('div', null, 'daw-empty-actions');
             if (!connection) {
-                const aapi = host === 'audivren';
+                const aapi = host === 'audiomesh';
                 const local = host !== 'wwise';
                 empty.append(el('p', t(aapi
                     ? 'SoundBot 会自动连接同一账户下运行的 Studio。可在 Studio 的「自动化与 AAPI」中查看接入请求。'
@@ -1283,7 +1284,7 @@
                     () => connect(), 'pill-btn solid');
                 openBtn.disabled = busy;
                 actions.append(openBtn);
-            } else if (host === 'audivren') {
+            } else if (host === 'audiomesh') {
                 empty.append(el('p', t('选择左侧已有素材替换音源，或直接选择下方工作单元新建素材')));
                 for (const dest of newAssetDestinations().slice(0, 8)) {
                     const quick = button(t('新建到「{name}」', { name: dest.workUnitPath || dest.name }), () => {
@@ -1501,7 +1502,7 @@
     function stageClip(clip, item) {
         if (busy) return;
         if (target) return addClip(clip, item, !newAssetDraft() || countClips() > 0);
-        if (host === 'audivren') {
+        if (host === 'audiomesh') {
             if (pendingClips.length >= 128) throw new Error('会话最多支持 128 个剪辑');
             pendingClips.push({ clip, item });
             say(t('请在左侧选择一个目标工作单元'));
@@ -1515,7 +1516,7 @@
         if (target) return true;
         const destination = readyWorkUnit();
         if (!destination) {
-            say(t(host === 'audivren' ? '请在左侧选择一个目标工作单元' : '请选择工程音频源以添加选区'));
+            say(t(host === 'audiomesh' ? '请在左侧选择一个目标工作单元' : '请选择工程音频源以添加选区'));
             return false;
         }
         activeWorkUnitId = destination.id;
@@ -1775,7 +1776,7 @@
         if (!canDeliver()) return;
         const project = target.project.name;
         const expectedTarget = target;
-        const aapi = host === 'audivren';
+        const aapi = host === 'audiomesh';
         const adding = newAssetDraft();
         const deliveryName = adding ? assetName() : '';
         const replace = target.delivery === 'replace';
@@ -1837,7 +1838,7 @@
             renderHostLabels();
             dirtyState(dirty);
         }
-        if (replace || expectedTarget.delivery === 'audivren_replace') await choose(previous, true);
+        if (replace || expectedTarget.delivery === 'audiomesh_replace') await choose(previous, true);
     }
 
     function playhead(time) {

@@ -9,10 +9,10 @@ from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
-from core import audivren, delivery, wwise
+from core import audiomesh, delivery, wwise
 from core.audio_service import get_audio_service
 
-Host = Literal["wwise", "fmod", "cri", "audivren"]
+Host = Literal["wwise", "fmod", "cri", "audiomesh"]
 _FOLDER_FORMATS = {
     "fmod": (".fspro", frozenset({".wav", ".aif", ".aiff", ".mp3", ".ogg", ".wma", ".flac"})),
     "cri": (".atmcproject", frozenset({".wav", ".aif", ".aiff"})),
@@ -95,9 +95,9 @@ class FolderSelection:
 
 _host: Host | None = None
 _project: FolderProject | None = None
-_selected: tuple[str, FolderSelection | audivren.SourceSelection] | None = None
-_audivren: audivren.Connection | None = None
-_audivren_target: tuple[str, dict] | None = None
+_selected: tuple[str, FolderSelection | audiomesh.SourceSelection] | None = None
+_audiomesh: audiomesh.Connection | None = None
+_audiomesh_target: tuple[str, dict] | None = None
 
 
 def _load_folder(host: Host, project_path: str, source_directory: str) -> FolderProject:
@@ -141,24 +141,24 @@ def _load_folder(host: Host, project_path: str, source_directory: str) -> Folder
 
 
 async def connect(host: Host, *, url: str = "", project_path: str = "", source_directory: str = "", access_token: str = "") -> dict:
-    global _host, _project, _selected, _audivren, _audivren_target
+    global _host, _project, _selected, _audiomesh, _audiomesh_target
     async with _LOCK:
-        if host == "audivren":
+        if host == "audiomesh":
             if access_token:
-                connected, result = await audivren.connect(url, access_token)
-            elif _audivren:
+                connected, result = await audiomesh.connect(url, access_token)
+            elif _audiomesh:
                 try:
-                    connected, result = await audivren.connect(_audivren.endpoint, _audivren.token)
+                    connected, result = await audiomesh.connect(_audiomesh.endpoint, _audiomesh.token)
                 except ValueError as error:
                     if str(error) in {"SESSION_REVOKED", "AAPI_CONNECTION_FAILED"}:
-                        _audivren = _audivren_target = None
+                        _audiomesh = _audiomesh_target = None
                         raise ValueError("SESSION_REVOKED") from error
                     raise
             else:
-                connected, result = await audivren.connect_local()
+                connected, result = await audiomesh.connect_local()
             await wwise.disconnect()
             _host, _project, _selected = host, None, None
-            _audivren, _audivren_target = connected, None
+            _audiomesh, _audiomesh_target = connected, None
             return result
         if host == "wwise":
             result = await wwise.connect(url)
@@ -173,20 +173,20 @@ async def connect(host: Host, *, url: str = "", project_path: str = "", source_d
             }
             await wwise.disconnect()
             _project = project
-        _audivren = _audivren_target = None
+        _audiomesh = _audiomesh_target = None
         _host, _selected = host, None
         return result
 
 
 async def disconnect() -> None:
-    global _host, _project, _selected, _audivren, _audivren_target
+    global _host, _project, _selected, _audiomesh, _audiomesh_target
     async with _LOCK:
         await wwise.disconnect()
-        _host = _project = _selected = _audivren = _audivren_target = None
+        _host = _project = _selected = _audiomesh = _audiomesh_target = None
 
 
-async def _audivren_snapshot(previous: audivren.Connection):
-    connected, result = await asyncio.wait_for(audivren.connect(previous.endpoint, previous.token), timeout=5)
+async def _audiomesh_snapshot(previous: audiomesh.Connection):
+    connected, result = await asyncio.wait_for(audiomesh.connect(previous.endpoint, previous.token), timeout=5)
     if (previous.project["sessionId"], previous.project["projectId"]) != (
         connected.project["sessionId"], connected.project["projectId"]
     ):
@@ -195,11 +195,11 @@ async def _audivren_snapshot(previous: audivren.Connection):
 
 
 async def refresh() -> dict:
-    global _audivren
+    global _audiomesh
     async with _LOCK:
-        if _host != "audivren" or _audivren is None:
+        if _host != "audiomesh" or _audiomesh is None:
             raise ValueError("SESSION_REVOKED")
-        _audivren, result = await _audivren_snapshot(_audivren)
+        _audiomesh, result = await _audiomesh_snapshot(_audiomesh)
         return result
 
 
@@ -215,18 +215,18 @@ def _open_selection(project: FolderProject, source_id: str) -> FolderSelection:
 
 
 async def select(source_id: str) -> dict:
-    global _selected, _audivren_target
+    global _selected, _audiomesh_target
     async with _LOCK:
-        if _host == "audivren" and _audivren:
-            target = _audivren.targets.get(source_id)
+        if _host == "audiomesh" and _audiomesh:
+            target = _audiomesh.targets.get(source_id)
             if target is None:
                 raise ValueError("OBJECT_NOT_FOUND")
             token = uuid4().hex
-            original = None if target["new"] else await audivren.read_source(_audivren, target)
-            _audivren_target = token, target
+            original = None if target["new"] else await audiomesh.read_source(_audiomesh, target)
+            _audiomesh_target = token, target
             _selected = (token, original) if original else None
-            return {"token": token, "name": target["name"], "project": _audivren.public, "host": _host,
-                    "delivery": "audivren_replace" if original else "audivren_new",
+            return {"token": token, "name": target["name"], "project": _audiomesh.public, "host": _host,
+                    "delivery": "audiomesh_replace" if original else "audiomesh_new",
                     "duration": original.duration if original else 0,
                     "sample_rate": target.get("rate", 48000), "channels": target.get("channels", 2), "bits": 24}
         if _host == "wwise":
@@ -241,7 +241,7 @@ async def select(source_id: str) -> dict:
                 "channels": item.channels, "bits": item.bits}
 
 
-def selection(token: str) -> wwise.Selection | FolderSelection | audivren.SourceSelection:
+def selection(token: str) -> wwise.Selection | FolderSelection | audiomesh.SourceSelection:
     if _host == "wwise":
         return wwise.selection(token)
     chosen = _selected
@@ -253,25 +253,25 @@ def selection(token: str) -> wwise.Selection | FolderSelection | audivren.Source
 
 
 async def deliver(token, tracks, duration, name="", bank_id=None) -> dict:
-    global _audivren, _audivren_target, _selected
+    global _audiomesh, _audiomesh_target, _selected
     async with _LOCK:
-        if _host == "audivren" and _audivren:
-            if _audivren_target is None or _audivren_target[0] != token:
+        if _host == "audiomesh" and _audiomesh:
+            if _audiomesh_target is None or _audiomesh_target[0] != token:
                 raise ValueError("SESSION_REVOKED")
-            previous = _audivren
-            if _audivren_target[1]["new"] and _audivren_target[1]["id"] not in previous.targets:
+            previous = _audiomesh
+            if _audiomesh_target[1]["new"] and _audiomesh_target[1]["id"] not in previous.targets:
                 raise ValueError("OBJECT_NOT_FOUND")
-            result = await audivren.deliver(previous, _audivren_target[1], tracks, duration, name, bank_id)
-            _audivren_target = _selected = None
+            result = await audiomesh.deliver(previous, _audiomesh_target[1], tracks, duration, name, bank_id)
+            _audiomesh_target = _selected = None
             asset_id = next((item.get("uuid") for item in result.get("objects") or []
                              if item.get("kind") == "assets"), None)
             result["asset_id"] = asset_id
             try:
-                connected, updated = await _audivren_snapshot(previous)
+                connected, updated = await _audiomesh_snapshot(previous)
             except (OSError, ValueError, TimeoutError):
                 result["refresh_required"] = True
             else:
-                _audivren = connected
+                _audiomesh = connected
                 result["connection"] = updated
                 if asset_id in connected.targets:
                     result["name"] = connected.targets[asset_id]["name"]

@@ -46,7 +46,7 @@ async function checkAudioMeshDraft() {
       if (action === 'connect' || action === 'refresh-middleware') return connected;
       if (action === 'select') {
         selections.push(data.id);
-        return { project, delivery: 'audivren_new', token: data.id, sample_rate: 48000, channels: 2, bits: 24 };
+        return { project, delivery: 'audiomesh_new', token: data.id, sample_rate: 48000, channels: 2, bits: 24 };
       }
       deliveries.push(data);
       return { name: delivered.name, asset_id: delivered.id, connection: { ...starter, sources: [...starter.sources, delivered] } };
@@ -73,7 +73,7 @@ async function checkAudioMeshDraft() {
       draft: () => ({ tracks, connection, source, target, treeRows, busy }) };
   })();`;
   vm.runInNewContext(harness, {
-    window, localStorage: { getItem() { return 'audivren'; } },
+    window, localStorage: { getItem() { return 'audiomesh'; } },
     crypto: require('node:crypto'), Option: class { constructor(name, value) { Object.assign(this, { name, value }); } }
   });
   const { workflow, SoundBotTimeline } = window;
