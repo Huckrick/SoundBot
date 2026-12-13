@@ -4,7 +4,9 @@
 //! module lifetimes never cross the worker's stdio boundary.
 
 use std::collections::BTreeMap;
-use std::ffi::{CStr, c_void};
+#[cfg(target_os = "macos")]
+use std::ffi::CStr;
+use std::ffi::c_void;
 use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::ptr;
@@ -1019,7 +1021,7 @@ mod platform {
             };
             ensure!(binary.is_file(), "VST3 module binary is missing");
             #[cfg(windows)]
-            let library = {
+            let library: libloading::Library = {
                 use libloading::os::windows::{
                     LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, Library,
                 };

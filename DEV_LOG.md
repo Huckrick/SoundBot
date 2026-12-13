@@ -101,3 +101,4 @@
 - Built and verified an isolated macOS arm64 package from the 2.0.1 source. Captured the library, scoped automation settings, and a real AudioMesh workbench connection with generated sounds and the CC0 Studio project.
 - The catalog restart test now waits for the old Tokio runtime to shut down before reopening the profile. Native Rust tests passed (14 passed, 4 additional fixture tests are run through the integration harness). Renderer contract checks passed.
 - The native package still has the preview profile and application ID. Release acceptance requires independently pinned native dependency artifacts and the clean-install and host matrix on the target platforms.
+- The first GitHub macOS Rust migration run passed. The Windows runner exposed an ambiguous `libloading` conversion in the VST3 module loader. The Windows branch now declares the common library handle type explicitly and is being rechecked.
