@@ -329,7 +329,13 @@ def check_native_database(executable, root, snapshot, environment, asset, verify
         ).strip()
 
     assert initialize(fresh) == b"soundbot-native/1"
-    assert schema(fresh / "db" / "soundbot.db") == schema(snapshot)
+    fresh_schema = schema(fresh / "db" / "soundbot.db")
+    expected_schema = schema(snapshot)
+    assert fresh_schema == expected_schema, {
+        key: (fresh_schema.get(key), expected_schema.get(key))
+        for key in set(fresh_schema) | set(expected_schema)
+        if fresh_schema.get(key) != expected_schema.get(key)
+    }
 
     sound = root / "迁移 tone.wav"
     generate_tone(sound)

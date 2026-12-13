@@ -239,7 +239,11 @@ impl Connection {
     }
 
     pub fn exec(&self, sql: &str) -> Result<()> {
-        let sql = CString::new(sql)?;
+        let sql = if sql.contains("\r\n") {
+            CString::new(sql.replace("\r\n", "\n"))?
+        } else {
+            CString::new(sql)?
+        };
         self.check(unsafe {
             sqlite3_exec(
                 self.0.as_ptr(),

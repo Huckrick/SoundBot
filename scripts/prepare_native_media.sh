@@ -52,13 +52,23 @@ case "$platform:$arch" in
     ;;
   MSYS*:x86_64|MINGW*:x86_64|UCRT*:x86_64)
     jobs=$(nproc)
-    options=(--arch=x86_64 --target-os=mingw32 --cc=gcc --disable-x86asm
-      --disable-pthreads --enable-w32threads --extra-ldflags=-static-libgcc)
     download "https://www.sqlite.org/2026/$sqlite" "$source_dir/$sqlite" "$sqlite_hash"
     python -m zipfile -e "$source_dir/$sqlite" "$output"
     test -f "$output/sqlite3.dll"
     printf '%s\n' 'SQLite 3.55.0, public domain. https://www.sqlite.org/copyright.html' > "$licenses/SQLite.txt"
     if [[ -n $sqlite_only ]]; then exit 0; fi
+    static_libs="$work/static-libs"
+    mkdir -p "$static_libs"
+    winpthread=$(gcc -print-file-name=libwinpthread.a)
+    if [[ ! -f $winpthread ]]; then
+      echo "Missing static libwinpthread.a in MSYS2 toolchain" >&2
+      exit 1
+    fi
+    # Resolve gcc/FFmpeg winpthread references statically so avutil DLL has no libwinpthread-1.dll dependency.
+    cp "$winpthread" "$static_libs/libwinpthread.a"
+    cp "$winpthread" "$static_libs/libpthread.a"
+    options=(--arch=x86_64 --target-os=mingw32 --cc=gcc --disable-x86asm
+      --disable-pthreads --enable-w32threads "--extra-ldflags=-static-libgcc -L$static_libs")
     ;;
   *) echo "Unsupported build host: $platform $arch" >&2; exit 2 ;;
 esac
@@ -120,5 +130,7 @@ fi
 cp COPYING.LGPLv2.1 "$licenses/FFmpeg-LGPL-2.1.txt"
 cp LICENSE.md "$licenses/FFmpeg-LICENSE.md"
 printf './configure' > "$licenses/FFmpeg-BUILD.txt"
-printf ' %s' "${options[@]}" >> "$licenses/FFmpeg-BUILD.txt"
+for option in "${options[@]}"; do
+  printf ' %s' "${option/ -L$work\/static-libs/}" >> "$licenses/FFmpeg-BUILD.txt"
+done
 printf '\nmake\nUnmodified official FFmpeg source: https://ffmpeg.org/releases/%s.tar.xz\n' "$ffmpeg" >> "$licenses/FFmpeg-BUILD.txt"

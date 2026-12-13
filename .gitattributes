@@ -4,3 +4,6 @@
 # the controlled bytes after checkout.
 tests/build/licenses/CLAP_MODEL_NOTICE.txt text eol=lf
 build/licenses/COPYING.* text eol=lf
+rust-backend/src/*.sql text eol=lf
+rust-backend/src/*.tsv text eol=lf
+scripts/*.sh text eol=lf

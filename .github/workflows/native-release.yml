@@ -72,7 +72,7 @@ jobs:
           CHERE_INVOKING: '1'
         run: |
           $bash = 'C:/msys64/usr/bin/bash.exe'
-          & $bash --login -c 'pacman -S --needed --noconfirm make mingw-w64-ucrt-x86_64-gcc'
+          & $bash --login -c 'pacman -S --needed --noconfirm make mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-winpthreads'
           if ($LASTEXITCODE -ne 0) { throw 'MSYS2 toolchain installation failed' }
           & $bash --login -c 'bash scripts/prepare_native_media.sh native-media'
           if ($LASTEXITCODE -ne 0) { throw 'Windows native media build failed' }
