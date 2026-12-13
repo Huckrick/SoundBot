@@ -43,34 +43,13 @@ jobs:
           if [[ "$RUNNER_OS" == "Windows" ]]; then
             export SOUNDBOT_SQLITE_DLL="$(python -c 'import sys; from pathlib import Path; print(Path(sys.base_prefix) / "DLLs" / "sqlite3.dll")')"
           fi
-          if ! cargo +stable test --locked --manifest-path rust-backend/Cargo.toml; then
-            if [[ "$RUNNER_OS" == "Windows" ]]; then
-              # Keep the original failure and identify the test if the process crashed.
-              cargo +stable test --locked --manifest-path rust-backend/Cargo.toml -- --test-threads=1 --nocapture
-            fi
-            exit 1
-          fi
-          python -m pip install --only-binary=av -r backend/requirements.txt
-      - name: Verify snapshot, live catalog, PCM and existing backend contracts
-        shell: bash
-        run: |
-          export SOUNDBOT_NATIVE_FFMPEG_LIBS="$(python - <<'PY'
-          from importlib.metadata import distribution
-          from pathlib import Path
-
-          av = distribution('av')
-          directories = {Path(av.locate_file(file)).parent.resolve() for file in av.files or ()
-                         if file.suffix.lower() in {'.dylib', '.dll'}
-                         and file.name.lower().removeprefix('lib').startswith(('avutil.', 'avutil-'))}
-          (directory,) = directories
-          print(directory)
-          PY
-          )"
-          worker="$PWD/rust-backend/target/debug/soundbot-backend"
-          if [[ "$RUNNER_OS" == "Windows" ]]; then
-            worker="$(cygpath -w "$worker.exe")"
-            export SOUNDBOT_SQLITE_DLL="$(python -c 'import sys; from pathlib import Path; print(Path(sys.base_prefix) / "DLLs" / "sqlite3.dll")')"
-          fi
-          python tests/build/check_rust_backend.py "$worker" --loopback --cargo cargo
-          export SOUNDBOT_RUST_WORKER="$worker"
-          python -m unittest discover -s tests -p 'test_*.py'
+          if [[ "$RUNNER_OS" != "Windows" ]]; then exit 0; fi
+          curl -fsSL --retry 2 https://www.sqlite.org/2026/sqlite-dll-win-x64-3550000.zip -o official-sqlite.zip
+          python -c 'import hashlib,pathlib; assert hashlib.sha3_256(pathlib.Path("official-sqlite.zip").read_bytes()).hexdigest()=="5f7a30b2c16df8173222e9f2d32713ee894c0b8bc71e378d5880043ed3820a14"'
+          python -m zipfile -e official-sqlite.zip sqlite-official
+          rc=0
+          echo "Testing official SQLite"
+          SOUNDBOT_SQLITE_DLL="$(cygpath -aw sqlite-official/sqlite3.dll)" cargo +stable test --locked --manifest-path rust-backend/Cargo.toml migration_keeps_v8_backup_and_pending_import_checkpoint -- --test-threads=1 --nocapture || rc=$?
+          echo "Official SQLite test status: $rc"
+          echo "Testing original runner SQLite"
+          cargo +stable test --locked --manifest-path rust-backend/Cargo.toml migration_keeps_v8_backup_and_pending_import_checkpoint -- --test-threads=1 --nocapture

@@ -1635,7 +1635,9 @@ mod tests {
         let data = sandbox.0.join("profile");
         let asset = sandbox.0.join("loop.wav");
         tone(&asset);
+        eprintln!("MIGRATION: fixture created");
         let library = Library::open(&data).unwrap();
+        eprintln!("MIGRATION: library opened");
         let import = library
             .create_import(
                 "default",
@@ -1649,14 +1651,18 @@ mod tests {
         let job = import["job_id"].as_str().unwrap();
         let path = library.database().to_owned();
         let db = Connection::open_writer(&path).unwrap();
+        eprintln!("MIGRATION: set legacy job");
         db.query("UPDATE jobs SET state='running' WHERE id=?", &[Text(job)])
             .unwrap();
         db.exec("DROP TABLE automation_artifacts; DROP TABLE automation_jobs; DROP TABLE automation_candidates;
             DROP TABLE automation_workflows; DROP TABLE automation_directories; DROP TABLE automation_clients;
             DROP TABLE automation_settings; UPDATE schema_meta SET value='8' WHERE key='schema_version';").unwrap();
+        eprintln!("MIGRATION: legacy schema staged");
         drop(db);
         drop(library);
+        eprintln!("MIGRATION: reopening v8");
         let upgraded = Library::open(&data).unwrap();
+        eprintln!("MIGRATION: v8 reopened");
         let interrupted = upgraded.job(job).unwrap().unwrap();
         assert_eq!(interrupted["state"], "failed");
         assert_eq!(interrupted["discovered"], 0);
@@ -1677,8 +1683,11 @@ mod tests {
                 .unwrap(),
             ["running"]
         );
+        eprintln!("MIGRATION: revision backup checked");
         assert!(upgraded.resume(job).unwrap());
+        eprintln!("MIGRATION: resume normalized");
         upgraded.run_import(job).unwrap();
+        eprintln!("MIGRATION: migration done");
         let finished = upgraded.job(job).unwrap().unwrap();
         assert_eq!(finished["state"], "completed", "{finished}");
         assert_eq!(finished["imported"], 1);

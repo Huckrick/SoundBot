@@ -196,19 +196,29 @@ impl Connection {
     }
 
     fn connect(path: &Path, flags: c_int) -> Result<Self> {
+        #[cfg(all(test, windows))]
+        eprintln!("SQLITE: load DLL");
         #[cfg(windows)]
         windows_api::load()?;
+        #[cfg(all(test, windows))]
+        eprintln!("SQLITE: DLL loaded");
         let path = path
             .to_str()
             .ok_or_else(|| anyhow::anyhow!("SQLite path must be Unicode"))?;
         let path = CString::new(path)?;
         let mut raw = ptr::null_mut();
         // SQLite always takes a UTF-8 filename, including on Windows.
+        #[cfg(all(test, windows))]
+        eprintln!("SQLITE: open connection");
         let status = unsafe { sqlite3_open_v2(path.as_ptr(), &mut raw, flags, ptr::null()) };
+        #[cfg(all(test, windows))]
+        eprintln!("SQLITE: connection returned");
         let connection =
             Self(NonNull::new(raw).ok_or_else(|| anyhow::anyhow!("No SQLite handle"))?);
         connection.check(status)?;
         connection.check(unsafe { sqlite3_busy_timeout(connection.0.as_ptr(), 5_000) })?;
+        #[cfg(all(test, windows))]
+        eprintln!("SQLITE: registered busy handler");
         for (name, callback) in [
             (c"soundbot_parent", parent as TextFunction),
             (c"soundbot_terms", terms as TextFunction),
@@ -216,6 +226,8 @@ impl Connection {
         ] {
             connection.register_text_function(name, callback)?;
         }
+        #[cfg(all(test, windows))]
+        eprintln!("SQLITE: registered functions");
         Ok(connection)
     }
 
