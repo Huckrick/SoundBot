@@ -49,13 +49,11 @@ case "$platform:$arch" in
     [[ -z $sqlite_only ]] || exit 2
     jobs=$(sysctl -n hw.logicalcpu 2>/dev/null || printf 4)
     options=(--arch=aarch64 --install-name-dir=@loader_path)
-    library_pattern='*.dylib'
     ;;
   MSYS*:x86_64|MINGW*:x86_64|UCRT*:x86_64)
     jobs=$(nproc)
     options=(--arch=x86_64 --target-os=mingw32 --cc=gcc --disable-x86asm
       --disable-pthreads --enable-w32threads --extra-ldflags=-static-libgcc)
-    library_pattern='*.dll'
     download "https://www.sqlite.org/2026/$sqlite" "$source_dir/$sqlite" "$sqlite_hash"
     python -m zipfile -e "$source_dir/$sqlite" "$output"
     test -f "$output/sqlite3.dll"
@@ -72,18 +70,52 @@ options+=(--disable-autodetect --disable-network --disable-programs --disable-do
   --enable-shared --disable-avdevice)
 ./configure "${options[@]}"
 make -j "$jobs"
+rm -f "$output/ffmpeg"/*.dylib "$output/ffmpeg"/*.dll
 if [[ $platform = Darwin ]]; then
   for library in libavutil libavcodec libavformat libavfilter libswresample libswscale; do
     # The runtime loads the ABI-major name, which is also the dependency install name.
+    matched=0
     for file in "$library"/*.dylib; do
       name=$(basename "$file")
-      if [[ $name =~ ^${library}\.[0-9]+\.dylib$ ]]; then cp -L "$file" "$output/ffmpeg/$name"; fi
+      if [[ $name =~ ^${library}\.[0-9]+\.dylib$ ]]; then
+        cp -L "$file" "$output/ffmpeg/$name"
+        matched=$((matched + 1))
+      fi
     done
+    if [[ $matched -ne 1 ]]; then
+      echo "Expected exactly one ABI-major dylib for $library, found $matched" >&2
+      exit 1
+    fi
   done
 else
   for library in libavutil libavcodec libavformat libavfilter libswresample libswscale; do
-    find "$library" -maxdepth 1 -type f -name "$library_pattern" -exec cp {} "$output/ffmpeg/" \;
+    # Copy only the ABI-major DLL (e.g. avutil-60.dll) so unversioned aliases do not duplicate it.
+    short=${library#lib}
+    matched=0
+    for file in "$library"/*.dll; do
+      name=$(basename "$file")
+      if [[ $name =~ ^(lib)?${short}-[0-9]+\.dll$ ]]; then
+        cp -L "$file" "$output/ffmpeg/$name"
+        matched=$((matched + 1))
+      fi
+    done
+    if [[ $matched -ne 1 ]]; then
+      echo "Expected exactly one ABI-major DLL for $library, found $matched" >&2
+      ls -la "$library"/*.dll >&2 || true
+      exit 1
+    fi
   done
+  if command -v objdump >/dev/null; then
+    for dll in "$output/ffmpeg"/*.dll; do
+      deps=$(objdump -p "$dll" | awk '/DLL Name:/ {print $3}')
+      printf 'Imports for %s: %s\n' "$(basename "$dll")" "$(echo "$deps" | tr '\n' ' ')"
+      if echo "$deps" | grep -qiE '^(libgcc|libwinpthread|libstdc\+\+|libiconv|zlib|msys-|libbz2|liblzma)'; then
+        echo "Unexpected non-system runtime DLL import in $(basename "$dll"):" >&2
+        echo "$deps" >&2
+        exit 1
+      fi
+    done
+  fi
 fi
 cp COPYING.LGPLv2.1 "$licenses/FFmpeg-LGPL-2.1.txt"
 cp LICENSE.md "$licenses/FFmpeg-LICENSE.md"

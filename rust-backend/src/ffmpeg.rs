@@ -323,9 +323,11 @@ fn open_library(path: &Path) -> Result<Library> {
             LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32,
             Library as WindowsLibrary,
         };
+        // LoadLibraryExW with LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR rejects \\?\ verbatim paths.
+        let load_path = crate::library::display_path(path)?;
         Ok(unsafe {
             WindowsLibrary::load_with_flags(
-                path,
+                load_path,
                 LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32,
             )?
         }
@@ -340,7 +342,7 @@ fn source_arguments(path: &Path) -> Result<(CString, &'static CStr)> {
         path.is_absolute() && path.is_file(),
         "Expected a local audio file"
     );
-    let name = path.to_str().context("Expected a Unicode audio path")?;
+    let name = crate::library::display_path(path)?;
     let format = match path
         .extension()
         .and_then(|ext| ext.to_str())

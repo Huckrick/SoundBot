@@ -851,6 +851,13 @@
             ) : state.items;
             state.cursor = result.next_cursor;
             state.total = result.total ?? state.total;
+            if (reset && result.total != null && state.library && !state.search.trim()
+                && !Object.keys(state.filter).length && state.view !== 'fav'
+                && !$('filterFormat').value && !$('filterChannels').value && !$('filterDuration').value
+                && state.library.file_count !== result.total) {
+                state.library.file_count = result.total;
+                renderLibraryPicker();
+            }
             if (reset || navigation) $('rows').scrollTop = 0;
             renderRows(!reset && !navigation);
         } catch (error) {

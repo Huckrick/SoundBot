@@ -770,6 +770,7 @@ pub(super) struct TempMedia(PathBuf);
 impl TempMedia {
     fn new() -> Result<Self> {
         let directory = std::env::temp_dir().join(format!("soundbot-aapi-{}", id()));
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
         {

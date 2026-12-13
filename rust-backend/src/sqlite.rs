@@ -54,13 +54,16 @@ macro_rules! sqlite_api {
                 let library = unsafe {
                     match std::env::var_os("SOUNDBOT_SQLITE_DLL") {
                         Some(path) => {
-                            ensure!(Path::new(&path).is_absolute(), "Expected an absolute SQLite DLL path");
-                            Library::load_with_flags(path, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32)?
+                            let path = Path::new(&path);
+                            ensure!(path.is_absolute(), "Expected an absolute SQLite DLL path");
+                            let load_path = crate::library::display_path(path)?;
+                            Library::load_with_flags(load_path, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32)?
                         }
                         None => {
                             let adjacent = std::env::current_exe()?.with_file_name("sqlite3.dll");
                             if adjacent.is_file() {
-                                Library::load_with_flags(adjacent, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32)?
+                                let load_path = crate::library::display_path(&adjacent)?;
+                                Library::load_with_flags(load_path, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32)?
                             } else {
                                 Library::load_with_flags("winsqlite3.dll", LOAD_LIBRARY_SEARCH_SYSTEM32)?
                             }

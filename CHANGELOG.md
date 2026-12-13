@@ -9,9 +9,14 @@ Release history for SoundBot. Download current Windows and macOS installers from
 ### Added / 新增
 
 - Add a standalone Rust backend for the Electron desktop. Tokio and Hyper serve catalog, audio, middleware, and automation requests. SQLite and FTS5 maintain local libraries and indexes. / 新增独立 Rust 后端，以 Tokio、Hyper 提供目录、音频、中间件和自动化服务，使用 SQLite 与 FTS5 管理本机资料库和索引。
-- Move audio processing to native FFmpeg 8 and Rust, with a separate VST3 worker. / 音频处理迁移至 FFmpeg 8 和 Rust，VST3 采用独立工作进程。
-- Deliver new assets and replacement WAVs to AudioMesh via AAPI. Refresh the project tree and undo delivery in Studio. / 通过 AAPI 新增或替换 AudioMesh 素材，交付后可刷新工程树并在 Studio 撤销。
-- Migrate the stable profile in place with database backups for schemas v0–v8. Use the verified official SQLite 3.55.0 DLL on Windows, resolving an access violation when the runner’s Python SQLite DLL opened a database from Rust. / 正式版沿用原资料库，迁移 v0–v8 时先备份。Windows 使用经核验的 SQLite 3.55.0 官方 DLL，修复 Rust 用 Python 附带的 DLL 打开资料库时的访问冲突。
+- Move audio processing to pinned FFmpeg 8.1.4 dynamic libraries and Rust, with an isolated VST3 worker. / 音频处理迁移至固定版本 FFmpeg 8.1.4 动态库与 Rust，VST3 采用独立工作进程。
+- Streamline AudioMesh AAPI delivery with WorkUnit `＋` new-asset drafts, bankless delivery, automatic source-hash refresh, and Studio undo. / 优化 AudioMesh AAPI 交付流程：支持工作单元 `＋` 新建草稿、无 SoundBank 耦合交付、源哈希自动刷新与 Studio 撤销。
+- Redesign the monochrome dark and light desktop interface in a unified Liquid Glass visual hierarchy with refined scrollbars, controls, and top-bar library count sync. / 以统一的黑白灰液态玻璃层次重塑深浅双主题界面，优化滚动条、控件圆角与顶栏音效库数量同步。
+
+### Fixed / 修复
+
+- Migrate the stable profile in place with verified SQLite backups for schemas v0–v8. Bundle the checksum-verified official SQLite 3.55.0 x64 DLL on Windows, resolving the native access violation previously triggered when opening databases with CPython's SQLite DLL. / 正式版沿用原资料库，迁移 v0–v8 时先校验备份；Windows 打包经核验的官方 SQLite 3.55.0 x64 DLL，修复 Rust 使用 Python 附带 SQLite DLL 打开与升级旧库时的访问冲突。
+- Package only ABI-major FFmpeg 8.1.4 DLLs on Windows and normalize verbatim `\\?\` paths before `LoadLibraryExW` with `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR`, fixing Windows native FFmpeg/SQLite/VST3 loading. / Windows 仅打包 FFmpeg 8.1.4 ABI 主版本 DLL，并在调用 `LoadLibraryExW`（带 `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR`）前剥离 `\\?\` 扩展前缀，修复 Windows 原生库加载失败。
 
 ## [2.0.0] - 2026-12-12
 

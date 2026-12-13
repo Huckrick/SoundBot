@@ -2,6 +2,12 @@ name: Build and verify Rust installers
 
 on:
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Publish the verified GitHub Release after both Windows and macOS installers pass'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -135,3 +141,86 @@ jobs:
           name: soundbot-validation-logs-${{ matrix.platform }}
           path: ${{ runner.temp }}/installed-fixture/*.log
           if-no-files-found: ignore
+
+  publish:
+    name: Publish verified GitHub Release
+    needs: desktop
+    if: inputs.publish_release == true && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          path: artifacts
+      - name: Assemble and verify native release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(python -c 'import json; print(json.load(open("package.json", encoding="utf-8"))["version"])')
+          tag="v$version"
+          printf 'SOUNDBOT_VERSION=%s\nRELEASE_TAG=%s\n' "$version" "$tag" >> "$GITHUB_ENV"
+          python tests/build/verify_repository_hygiene.py
+          python tests/build/verify_release_metadata.py --tag "$tag" --write-release-notes changelog-entry.md
+          mkdir -p release-assets
+          cp "artifacts/soundbot-verified-macos-arm64/SoundBot-${version}-arm64.dmg" release-assets/
+          cp "artifacts/soundbot-verified-macos-arm64/ffmpeg-8.1.4.tar.xz" release-assets/
+          cp "artifacts/soundbot-verified-windows-x64/SoundBot-Setup-${version}.exe" release-assets/
+          test -s "release-assets/SoundBot-${version}-arm64.dmg"
+          test -s "release-assets/SoundBot-Setup-${version}.exe"
+          test -s "release-assets/ffmpeg-8.1.4.tar.xz"
+          (cd release-assets && sha256sum "SoundBot-${version}-arm64.dmg" "SoundBot-Setup-${version}.exe" "ffmpeg-8.1.4.tar.xz" | sort -k2 > SHA256SUMS.txt)
+          (cd release-assets && sha256sum --check SHA256SUMS.txt)
+          cat release-assets/SHA256SUMS.txt
+          cat .github/RELEASE_TEMPLATE.md > release-notes.md
+          printf '\n---\n\n' >> release-notes.md
+          cat changelog-entry.md >> release-notes.md
+          printf '\n- Verified commit: `%s`\n- Verified build run: %s/%s/actions/runs/%s\n' \
+            "$GITHUB_SHA" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> release-notes.md
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: release-assets/*
+      - name: Create and publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view "$RELEASE_TAG" --json isDraft > existing.json 2>/dev/null; then
+            if [ "$(python -c 'import json; print(json.load(open("existing.json"))["isDraft"])')" = "True" ]; then
+              gh release delete "$RELEASE_TAG" --yes
+            else
+              echo "::error::Release $RELEASE_TAG is already published; refusing to overwrite"
+              exit 1
+            fi
+          fi
+          gh release create "$RELEASE_TAG" \
+            --target "$GITHUB_SHA" \
+            --title "SoundBot $RELEASE_TAG" \
+            --notes-file release-notes.md \
+            --latest \
+            release-assets/*
+          gh release view "$RELEASE_TAG" --json tagName,isDraft,isPrerelease,url,assets > published.json
+          python - <<'PY'
+          import json
+          data = json.load(open("published.json", encoding="utf-8"))
+          assert data["isDraft"] is False, data
+          assert data["isPrerelease"] is False, data
+          names = sorted(item["name"] for item in data["assets"])
+          assert len(names) == 4, names
+          print("Published release verified:", data["url"], names)
+          PY

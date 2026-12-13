@@ -6,6 +6,7 @@ import asyncio
 import base64
 import io
 import json
+import logging
 import math
 import os
 from pathlib import Path
@@ -122,9 +123,9 @@ def check(executable, root, run_desktop, cargo):
     check_automation_workflow(executable, root, source, snapshot, asset)
     asyncio.run(check_native_stdio(executable, root))
     if cargo:
-        check_native_ucs(root, cargo)
+        check_native_ucs(root, cargo, environment)
     if os.environ.get("SOUNDBOT_NATIVE_FFMPEG_LIBS") or (executable.parent / "ffmpeg").is_dir():
-        check_native_media(executable, root, cargo)
+        check_native_media(executable, root, cargo, environment)
 
 
 async def check_native_stdio(executable, root):
@@ -190,14 +191,15 @@ async def check_native_live_stdio(executable, environment, client_id, expected_a
     print("Native stdio and Rust desktop service shared catalog, PCM, render and export over loopback.")
 
 
-def check_native_media(executable, root, cargo):
+def check_native_media(executable, root, cargo, environment=None):
     from check_frozen_audio_matrix import prepare_fixtures
     from core.effects import Effect, analyze, process
 
-    assert subprocess.check_output([executable, "--native-ffmpeg-check"]).strip() == b"ffmpeg/8"
+    media_env = dict(environment or os.environ)
+    assert subprocess.check_output([executable, "--native-ffmpeg-check"], env=media_env).strip() == b"ffmpeg/8"
     format_fixtures = root / "native-formats"
     for path in prepare_fixtures(format_fixtures):
-        native = json.loads(subprocess.check_output([executable, "--native-media-probe", path]))
+        native = json.loads(subprocess.check_output([executable, "--native-media-probe", path], env=media_env))
         expected = AudioService().probe(path)
         assert native["sample_rate"] == expected.sample_rate and native["channels"] == expected.channels, native
         if path.suffix.lower() != ".aac":
@@ -207,11 +209,11 @@ def check_native_media(executable, root, cargo):
         from test_catalog_delivery import tagged_wave
 
         tagged_wave(format_fixtures / "native-artwork.wav")
-        libraries = os.environ.get("SOUNDBOT_NATIVE_FFMPEG_LIBS", str(executable.parent / "ffmpeg"))
+        libraries = media_env.get("SOUNDBOT_NATIVE_FFMPEG_LIBS", str(executable.parent / "ffmpeg"))
         subprocess.run([cargo, "test", "--locked", "--offline", "--manifest-path",
                         str(ROOT / "rust-backend/Cargo.toml"), "native_compressed_desktop_media_contract",
-                        "--", "--ignored"], env={**os.environ, "SOUNDBOT_NATIVE_MEDIA_FIXTURES": str(format_fixtures),
-                                                  "SOUNDBOT_NATIVE_FFMPEG_LIBS": libraries},
+                        "--", "--ignored"], env={**media_env, "SOUNDBOT_NATIVE_MEDIA_FIXTURES": str(format_fixtures),
+                                                 "SOUNDBOT_NATIVE_FFMPEG_LIBS": libraries},
                        check=True)
 
     rate = 48_000
@@ -228,7 +230,7 @@ def check_native_media(executable, root, cargo):
         with wave.open(str(source), "wb") as wav:
             wav.setparams((1, 2, rate, 0, "NONE", "not compressed"))
             wav.writeframes(pcm.tobytes())
-        levels = json.loads(subprocess.check_output([executable, "--native-media-loudness", source]))
+        levels = json.loads(subprocess.check_output([executable, "--native-media-loudness", source], env=media_env))
         reference = analyze([pcm[:, None].astype(np.float32) / 32768], rate, 1)
         assert levels == reference, (name, levels, reference)
 
@@ -252,7 +254,7 @@ def check_native_media(executable, root, cargo):
     )))[:, 0], -1, 1)
     for level, key in ((clip, "effects"), (track, "effects"), (request, "master_effects")):
         level[key] = effects
-        result = subprocess.check_output([executable, "--worker-mix"], input=json.dumps(request).encode())
+        result = subprocess.check_output([executable, "--worker-mix"], input=json.dumps(request).encode(), env=media_env)
         assert result[:1] == b""
         np.testing.assert_allclose(np.frombuffer(result[1:], "<f4"), reference, atol=2e-6, rtol=0)
         del level[key]
@@ -281,7 +283,7 @@ def check_native_media(executable, root, cargo):
     print("Native format matrix, loudness, clip/track/master effects, reverb tail and resampling match the reference.")
 
 
-def check_native_ucs(root, cargo):
+def check_native_ucs(root, cargo, environment=None):
     path = root / "reference-keywords.xlsx"
     with ZipFile(path, "w", compression=ZIP_DEFLATED) as archive:
         archive.writestr("xl/workbook.xml", '<workbook xmlns:r="urn:relationships"><sheets><sheet r:id="rId1"/></sheets></workbook>')
@@ -303,7 +305,7 @@ def check_native_ucs(root, cargo):
         </sheetData></worksheet>""")
     subprocess.run([cargo, "test", "--locked", "--offline", "--manifest-path", str(ROOT / "rust-backend/Cargo.toml"),
                     "native_ucs_import_and_search", "--", "--ignored"],
-                   env={**os.environ, "SOUNDBOT_NATIVE_UCS_FIXTURE": str(path)}, check=True)
+                   env={**(environment or os.environ), "SOUNDBOT_NATIVE_UCS_FIXTURE": str(path)}, check=True)
 
 
 def check_native_database(executable, root, snapshot, environment, asset, verify_loopback):
@@ -1262,6 +1264,18 @@ def loopback_integrated(executable, root):
     print("Integrated startup, bound port, health and graceful parent-pipe shutdown passed.")
 
 
+def _close_soundbot_loggers():
+    for name in ("soundbot", ""):
+        log = logging.getLogger(name)
+        for handler in list(log.handlers):
+            log.removeHandler(handler)
+            try:
+                handler.flush()
+                handler.close()
+            except OSError:
+                pass
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("executable", type=Path)
@@ -1277,10 +1291,16 @@ def main():
     if args.fixture_dir:
         fixture = args.fixture_dir.resolve()
         fixture.mkdir()
-        check(args.executable.resolve(), fixture, verify_loopback, args.cargo)
+        try:
+            check(args.executable.resolve(), fixture, verify_loopback, args.cargo)
+        finally:
+            _close_soundbot_loggers()
     else:
         with tempfile.TemporaryDirectory(prefix="soundbot-rust-contract-") as tmp:
-            check(args.executable.resolve(), Path(tmp), verify_loopback, args.cargo)
+            try:
+                check(args.executable.resolve(), Path(tmp), verify_loopback, args.cargo)
+            finally:
+                _close_soundbot_loggers()
 
 
 if __name__ == "__main__":
