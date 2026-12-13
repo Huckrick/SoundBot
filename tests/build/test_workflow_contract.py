@@ -27,7 +27,12 @@ class WorkflowContractTests(unittest.TestCase):
 
     def test_manual_release_rebuilds_require_an_existing_tag_and_create_a_draft(self) -> None:
         self.assertIn("  workflow_dispatch:\n", self.text)
-        self.assertIn("      - 'v*'\n", self.text)
+        self.assertNotRegex(self.text, r"(?m)^  push:$")
+        native = (ROOT / ".github/workflows/native-release.yml").read_text(encoding="utf-8")
+        self.assertRegex(native, r"(?m)^  workflow_dispatch:$")
+        self.assertIn("pack_rust.mjs --release", native)
+        self.assertEqual(native.count("check_installed_electron.py --require-rust"), 2)
+        self.assertEqual(native.count("check_rust_backend.py"), 2)
         self.assertIn("REQUESTED_TAG: ${{ inputs.release_tag }}", self.text)
         self.assertIn("DRAFT=false", self.text)
         self.assertIn('git checkout --detach "$TAG_SHA"', self.text)

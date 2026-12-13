@@ -20,4 +20,4 @@ The Windows x64 and macOS Apple silicon installers now run the native Rust backe
 
 The macOS application is ad-hoc signed. The Windows installer ships unsigned.
 
-[README](https://github.com/Huckrick/SoundBot/tree/v2.0.1) · [Automation](https://github.com/Huckrick/SoundBot/blob/v2.0.1/docs/automation.md) · [Native build](https://github.com/Huckrick/SoundBot/blob/v2.0.1/.github/workflows/native-release.yml)
+[README](https://github.com/Huckrick/SoundBot/tree/v2.0.1) · [Automation](https://github.com/Huckrick/SoundBot/blob/v2.0.1/docs/automation.md) · [Native build](https://github.com/Huckrick/SoundBot/blob/v2.0.1/.github/workflows/native-release.yml) · [GNU GPL v3 or later](https://github.com/Huckrick/SoundBot/blob/v2.0.1/LICENSE)

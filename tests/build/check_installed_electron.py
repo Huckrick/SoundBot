@@ -453,7 +453,7 @@ def _renderer_smoke_expression(
   const parentSource = await api.backendAPI.importFolderAsync(parentFolder, true, 'installed-overlap-smoke', 'default');
   await waitForJob(parentSource.job_id);
 
-  const listing = await requestJson('/files?project_id=default&limit=20');
+  const listing = await requestJson('/projects/default/catalog?limit=20');
   const expectedNames = [
     {json.dumps(file_fixture.name, ensure_ascii=False)},
     {json.dumps(folder_fixture.name, ensure_ascii=False)},
@@ -1317,8 +1317,9 @@ def main() -> int:
             client = _DevToolsClient(websocket_url, timeout=(args.timeout * 4) + 60)
             if args.require_rust:
                 runtime = client.evaluate("window.electronAPI.backendAPI.healthCheck()")
-                if runtime.get("runtime") != "rust-native" or runtime.get("version") != "2.0.1":
-                    raise AssertionError(f"Expected the production Rust 2.0.1 backend: {runtime}")
+                expected = json.loads((REPO_ROOT / "package.json").read_text(encoding="utf-8"))["version"]
+                if runtime.get("runtime") != "rust-native" or runtime.get("version") != expected:
+                    raise AssertionError(f"Expected the production Rust {expected} backend: {runtime}")
             native_dialogs = [
                 _exercise_native_chooser(
                     client, process.pid, "selectAudioFiles", timeout=45.0

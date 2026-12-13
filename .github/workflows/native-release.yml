@@ -38,6 +38,10 @@ jobs:
       - name: Prepare locked build tools and host verification clients
         shell: bash
         run: |
+          version=$(node -p 'require("./package.json").version')
+          printf 'SOUNDBOT_PACKAGE_VERSION=%s\n' "$version" >> "$GITHUB_ENV"
+          python tests/build/verify_repository_hygiene.py
+          python tests/build/verify_release_metadata.py --tag "v$version"
           rustup toolchain install 1.100.1 --profile minimal
           rustup default 1.100.1
           npm ci --ignore-scripts --no-audit
@@ -79,7 +83,7 @@ jobs:
           NO_PROXY: 127.0.0.1,localhost
         run: |
           set -euo pipefail
-          dmg="$PWD/native-package/installer/SoundBot-2.0.1-arm64.dmg"
+          dmg="$PWD/native-package/installer/SoundBot-$SOUNDBOT_PACKAGE_VERSION-arm64.dmg"
           mkdir -p "$RUNNER_TEMP/soundbot-mount" "$RUNNER_TEMP/soundbot-installed" release-assets
           hdiutil verify "$dmg"
           hdiutil attach -readonly -nobrowse -mountpoint "$RUNNER_TEMP/soundbot-mount" "$dmg"
@@ -88,7 +92,7 @@ jobs:
           ditto "$RUNNER_TEMP/soundbot-mount/SoundBot.app" "$app"
           codesign --verify --deep --strict "$app"
           test "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" = com.soundbot.app
-          test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = 2.0.1
+          test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$SOUNDBOT_PACKAGE_VERSION"
           node scripts/verify_rust_release.mjs "$app" --runtime-only
           python tests/build/check_installed_electron.py --require-rust --executable "$app/Contents/MacOS/SoundBot" --fixture-root "$RUNNER_TEMP/installed-fixture" --timeout 100
           worker="$app/Contents/Resources/backend/soundbot-backend/soundbot-backend"
@@ -101,7 +105,7 @@ jobs:
         env:
           NO_PROXY: 127.0.0.1,localhost
         run: |
-          $setup = (Resolve-Path 'native-package/installer/SoundBot-Setup-2.0.1.exe').Path
+          $setup = (Resolve-Path "native-package/installer/SoundBot-Setup-$env:SOUNDBOT_PACKAGE_VERSION.exe").Path
           $root = Join-Path $env:RUNNER_TEMP 'soundbot-installed'
           $installer = Start-Process -FilePath $setup -ArgumentList @('/S', "/D=$root") -Wait -PassThru
           if ($installer.ExitCode -ne 0) { throw "NSIS exited $($installer.ExitCode)" }
