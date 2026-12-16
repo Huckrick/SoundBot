@@ -286,6 +286,15 @@ async function main() {
   assert(workspace.includes('visiblePreviews()') && workspace.includes('[...waves].slice(0, 8)') &&
     workspace.includes('MAX_VISIBLE_ROWS') && workspace.includes('PRELOAD_AHEAD_ROWS'),
     'thumbnail generation must be bounded to viewport + preload buffer');
+  const renderRowsIdx = workspace.indexOf('function renderRows(');
+  assert(renderRowsIdx >= 0, 'renderRows is missing');
+  const renderRowsSnippet = workspace.slice(renderRowsIdx, renderRowsIdx + 1200);
+  const clearIdx = renderRowsSnippet.indexOf('if (!scrolling) clearRowPool();');
+  const windowIdx = renderRowsSnippet.indexOf('rowWindow = { first, last };');
+  assert(clearIdx >= 0 && windowIdx > clearIdx,
+    'renderRows must clear rowPool before assigning rowWindow so visiblePreviews() runs on initial render');
+  assert(!workspace.includes('peaks: miniFor(item)'),
+    'wholeDrag must unpack peaks and channelPeaks from miniFor(item) instead of passing a preview object');
   assert(!indexHtml.includes('id="wIn"') && !indexHtml.includes('id="wOut"') && !indexHtml.includes('class="wave-times"'),
     'waveform in/out horizontal bar should stay removed');
   assert(timeline.includes("delivery === 'wwise_new'") && timeline.includes("soundbot-workbench-host"),

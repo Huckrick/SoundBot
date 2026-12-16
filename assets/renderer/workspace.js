@@ -1228,9 +1228,9 @@
             scheduleMiniPeaks();
             return;
         }
+        if (!scrolling) clearRowPool();
         rowWindow = { first, last };
         const now = Date.now();
-        if (!scrolling) clearRowPool();
         if (!topSpacer) {
             topSpacer = el('div');
             topSpacer.setAttribute('aria-hidden', 'true');
@@ -2611,8 +2611,13 @@
 
     function wholeDrag(item) {
         if (!item?.duration || item.missing) return null;
+        const preview = miniFor(item);
+        const peaks = preview?.peaks || (ArrayBuffer.isView(preview) || Array.isArray(preview) ? preview : null);
+        const channelPeaks = Array.isArray(preview?.channelPeaks) && preview.channelPeaks.length >= 2
+            ? preview.channelPeaks : null;
+        const peaksLowRes = Boolean(peaks && peaks.length < 1000);
         return {
-            item: { ...item, peaks: miniFor(item) },
+            item: { ...item, peaks, channelPeaks, peaksLowRes },
             clip: { file_id: item.id, offset: 0, duration: item.duration, gain: 0, fade_in: 0, fade_out: 0 }
         };
     }

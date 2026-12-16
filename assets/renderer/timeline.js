@@ -1507,9 +1507,15 @@
             selectedTrack = track.id;
         }
         pause();
+        const rawPeaks = item.peaks;
+        const peaks = rawPeaks && typeof rawPeaks === 'object' && !Array.isArray(rawPeaks) && !ArrayBuffer.isView(rawPeaks)
+            ? rawPeaks.peaks || null : rawPeaks;
+        const channelPeaks = item.channelPeaks
+            || (rawPeaks && typeof rawPeaks === 'object' ? rawPeaks.channelPeaks : null)
+            || null;
         const next = { ...clip, id: crypto.randomUUID(), name: item.filename,
             maxDuration: item.duration, start: snapPosition ? startAt(position) : position,
-            peaks: item.peaks, channelPeaks: item.channelPeaks || null };
+            peaks, channelPeaks };
         track.clips.push(next);
         if (newAssetDraft() && !customAssetName && countClips() === 1) {
             const filename = (item.filename || '').replace(/\.[^./\\]+$/, '');
@@ -1520,9 +1526,9 @@
         selectedClip = next.id;
         dirtyState(true);
         render();
-        if (next.file_id && !next.peaks) {
-            const params = new URLSearchParams({ project_id: state.library.id });
-            api.get(`/api/v1/files/${encodeURIComponent(next.file_id)}/waveform?${params}`).then(data => {
+        if (next.file_id && (!next.peaks || item.peaksLowRes) && api?.get) {
+            const query = `project_id=${encodeURIComponent(state.library.id)}`;
+            api.get(`/api/v1/files/${encodeURIComponent(next.file_id)}/waveform?${query}`).then(data => {
                 if (!tracks.some(current => current.clips.includes(next))) return;
                 next.peaks = data.peaks;
                 next.channelPeaks = data.channel_peaks || null;

@@ -79,7 +79,7 @@ Switch effortlessly between the Library and the streamlined **Workbench**. Conne
 #### Universal MCP & API Hub
 Toggle MCP on from the right-hand **AI & MCP Hub** (or **Settings → Automation & MCP**), pick a folder scope, and copy ready-to-use STDIO configurations for **Claude Code / Desktop**, **Cursor**, **Codex**, **Antigravity**, or generic JSON/CLI clients. Connected agents light up the topbar green status pill and autonomously run `get_context`, `browse_library`, `search_sounds`, `inspect_sounds`, `get_audio_previews`, `organize_library`, `show_in_soundbot`, `render_mix`, and `export_audio` while original source audio stays strictly read-only. [Tool contract & setup](docs/automation.md)
 
-![SoundBot Dark Liquid Obsidian Glass Automation & MCP settings showing an authorized client](docs/images/rust-automation.png)
+![SoundBot v2.1.0 Dark Liquid Obsidian Glass Universal MCP & API Hub showing live Claude connection, one-click JSON config, and stereo waveform](docs/images/rust-automation.png)
 
 #### Audition Mastering, Per-Channel Loudness & Dual Liquid Glass Themes
 Inspect integrated **LUFS**, **True Peak (dBTP)**, **LRA**, and per-channel L/R meters right beside your waveform, engage built-in **Normalize**, **Parametric EQ**, **Compressor**, **Limiter**, **Reverb**, or third-party **VST3** plug-ins, drag any selected region straight into your DAW, and switch cleanly between Dark Liquid Obsidian Glass and Light Liquid Porcelain Glass.
