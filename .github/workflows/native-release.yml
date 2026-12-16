@@ -22,9 +22,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15
+          - os: macos-latest
             platform: macos-arm64
-          - os: windows-2025
+          - os: windows-latest
             platform: windows-x64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
