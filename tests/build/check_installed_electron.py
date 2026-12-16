@@ -550,7 +550,7 @@ def _renderer_smoke_expression(
   language.value = originalLocale;
   language.dispatchEvent(new Event('change', {{ bubbles: true }}));
   const thumbnailReady = canvas => {{
-    if (!canvas) return false;
+    if (!canvas || !canvas.width || !canvas.height) return false;
     const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
     return pixels.some((value, index) => index % 4 === 3 && value > 0);
   }};

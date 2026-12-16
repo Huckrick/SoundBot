@@ -1171,7 +1171,6 @@
                 artworkBatch?.abort();
                 artworkBatch = null;
             }
-            clearRowPool();
         }
         const request = listRequest = new AbortController();
         const key = catalogKey();

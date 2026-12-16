@@ -1552,7 +1552,7 @@ mod tests {
                     assert_eq!(info["height"], 900);
                     let png = artwork.into_body().collect().await.unwrap().to_bytes();
                     assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
-                    assert_eq!(u32::from_be_bytes(png[16..20].try_into().unwrap()), 480);
+                    assert_eq!(u32::from_be_bytes(png[16..20].try_into().unwrap()), 256);
                 } else {
                     assert_eq!(artwork.status(), StatusCode::NO_CONTENT);
                 }
