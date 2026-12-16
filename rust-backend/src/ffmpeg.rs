@@ -14,7 +14,7 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 mod artwork;
-pub(crate) use artwork::cover;
+pub(crate) use artwork::{Cover, cover};
 
 type Handle = *mut c_void;
 const CHILD_OPTIONS: c_int = 1;
@@ -791,6 +791,48 @@ pub fn loudness(path: &Path) -> Result<Loudness> {
         range: ff.measure(meter.as_ptr(), c"range")?,
         true_peak: ff.measure(meter.as_ptr(), c"true_peak")?,
     })
+}
+
+pub fn loudness_detailed(path: &Path) -> Result<Value> {
+    let ff = engine()?.context("The native FFmpeg libraries are unavailable")?;
+    let graph = Graph::new(ff)?;
+    let source = graph.source(path)?;
+    let padded = graph.append(source, c"apad", Some(c"whole_dur=0.4"))?;
+    let meter = graph.append(padded, c"ebur128", Some(c"peak=true:framelog=quiet"))?;
+    let formatted = graph.append(meter, c"aformat", Some(c"sample_fmts=flt"))?;
+    let mut reader = graph.finish(formatted)?;
+    let channels = reader.channels.max(1);
+    let mut channel_max = vec![0.0_f32; channels.min(2)];
+    let mut frames = 0_u64;
+    while reader.next()? {
+        let data = reader.pcm_buffer(reader.pending)?;
+        let samples = unsafe { std::slice::from_raw_parts(data, reader.pending) };
+        for frame in samples.chunks_exact(channels) {
+            for (ch, slot) in channel_max.iter_mut().enumerate() {
+                let level = frame[ch];
+                if level.is_finite() {
+                    *slot = slot.max(level.abs());
+                }
+            }
+        }
+        frames += (reader.pending / channels) as u64;
+        ensure!(
+            frames <= u64::from(reader.rate) * 86_400,
+            "Audio duration exceeds 24 hours"
+        );
+    }
+    ensure!(frames != 0, "No audio frames");
+    let channel_peaks: Vec<Option<f64>> = channel_max
+        .into_iter()
+        .map(|peak| (peak > 0.0).then(|| 20.0 * f64::from(peak).log10()))
+        .collect();
+    Ok(json!({
+        "integrated": ff.measure(meter.as_ptr(), c"integrated")?,
+        "range": ff.measure(meter.as_ptr(), c"range")?,
+        "true_peak": ff.measure(meter.as_ptr(), c"true_peak")?,
+        "channels": channels,
+        "channel_peaks": channel_peaks,
+    }))
 }
 
 pub struct PcmFilter {

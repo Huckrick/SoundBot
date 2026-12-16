@@ -25,6 +25,7 @@
     let volume = 0.8;
     let muted = false;
     let nodes = new Set();
+    const EMPTY_BYTES = new Uint8Array(0);
 
     function renderedPeaks(nominalEnd, nominalStart = 0) {
         // Reserve the tail separately. A short clip needs the same detail as
@@ -32,7 +33,20 @@
         const sourceBins = 12000;
         const tailStep = 0.001;
         const step = Math.max(1 / 192000, (nominalEnd - nominalStart) / sourceBins);
-        const peaks = new Float32Array(sourceBins + 30002).fill(-1);
+        const totalBins = sourceBins + 30002;
+        const peaks = new Float32Array(totalBins).fill(-1);
+        // Allocate L/R channel lanes lazily only when multi-channel PCM arrives (saves 336 KB on mono).
+        let channelPeaks = null;
+        let channelCount = 1;
+        const ensureChannelPeaks = () => {
+            if (!channelPeaks) {
+                channelPeaks = [
+                    new Float32Array(totalBins).fill(-1),
+                    new Float32Array(totalBins).fill(-1)
+                ];
+            }
+            return channelPeaks;
+        };
         const indexAt = time => time >= nominalEnd
             ? sourceBins + Math.floor((time - nominalEnd) / tailStep + 1e-7)
             : Math.max(0, Math.min(sourceBins - 1, Math.floor((time - nominalStart) / step + 1e-7)));
@@ -44,21 +58,36 @@
         return {
             get duration() { return duration; },
             get revision() { return revision; },
+            get channels() { return channelCount; },
             truncate(time) {
-                peaks.fill(-1, Math.min(peaks.length, indexAt(time)));
+                const startIdx = Math.min(peaks.length, indexAt(time));
+                peaks.fill(-1, startIdx);
+                if (channelPeaks) {
+                    channelPeaks[0].fill(-1, startIdx);
+                    channelPeaks[1].fill(-1, startIdx);
+                }
                 duration = Math.min(duration, time);
                 revision++;
             },
             append(buffer, offset) {
                 const channels = Array.from({ length: buffer.numberOfChannels }, (_, index) => buffer.getChannelData(index));
+                channelCount = Math.max(channelCount, Math.min(2, channels.length));
+                const lanes = channelCount >= 2 ? ensureChannelPeaks() : null;
                 for (let frame = 0; frame < buffer.length;) {
                     const index = indexAt(offset + frame / buffer.sampleRate);
                     if (index >= peaks.length) break;
                     const boundary = Math.ceil((bucketEnd(index) - offset) * buffer.sampleRate - 1e-7);
                     const end = Math.min(buffer.length, Math.max(frame + 1, boundary));
                     let peak = Math.max(0, peaks[index]);
-                    for (const channel of channels) {
-                        for (let i = frame; i < end; i++) peak = Math.max(peak, Math.abs(channel[i]));
+                    for (let ch = 0; ch < channels.length; ch++) {
+                        const channel = channels[ch];
+                        let chPeak = lanes && ch < 2 ? Math.max(0, lanes[ch][index]) : 0;
+                        for (let i = frame; i < end; i++) {
+                            const amp = Math.abs(channel[i]);
+                            if (amp > chPeak) chPeak = amp;
+                            if (amp > peak) peak = amp;
+                        }
+                        if (lanes && ch < 2) lanes[ch][index] = chPeak;
                     }
                     peaks[index] = peak;
                     frame = end;
@@ -72,6 +101,15 @@
                 const last = indexAt(Math.max(start, Math.min(duration, end) - 1e-9));
                 let peak = -1;
                 for (let i = first; i <= Math.min(last, peaks.length - 1); i++) peak = Math.max(peak, peaks[i]);
+                return peak;
+            },
+            channelPeakBetween(channel, start, end) {
+                const lane = channelPeaks?.[channel];
+                if (!lane || end <= nominalStart || start >= duration) return -1;
+                const first = indexAt(start);
+                const last = indexAt(Math.max(start, Math.min(duration, end) - 1e-9));
+                let peak = -1;
+                for (let i = first; i <= Math.min(last, lane.length - 1); i++) peak = Math.max(peak, lane[i]);
                 return peak;
             }
         };
@@ -112,15 +150,21 @@
         loudnessNode.port.postMessage({ command: 'start', epoch: measuredEpoch });
     }
 
-    function acceptMeterReading({ epoch, overload, momentary, integrated, range, truePeak }) {
+    function acceptMeterReading({ epoch, channels, overload, momentary, integrated, range, truePeak, channelTruePeaks }) {
         if (epoch !== measuredEpoch) return;
-        meterValues = { momentary, integrated, range, truePeak };
+        meterValues = { channels, momentary, integrated, range, truePeak, channelTruePeaks };
         reportedOverload = overload;
         dismissedOverload &= overload;
         const limit = performance.now() + peakWarningMs;
         for (let channel = 0; channel < peakWarningUntil.length; channel++) {
             if ((overload & ~dismissedOverload) & (1 << channel)) peakWarningUntil[channel] = limit;
         }
+    }
+
+    function activeChannels() {
+        if (session?.channels) return session.channels;
+        if (meterValues.channels) return meterValues.channels;
+        return 2;
     }
 
     function meterReading() {
@@ -195,10 +239,10 @@
         return { channels: spectra, hzPerBin: context.sampleRate / analyzers[0].fftSize };
     }
 
-    async function playSource(url, offset, onEnd) {
+    async function playSource(url, offset, onEnd, sourceChannels = 2) {
         stop();
         resetMeterReading();
-        const active = { abort: new AbortController(), clock: () => audio.currentTime };
+        const active = { abort: new AbortController(), clock: () => audio.currentTime, channels: sourceChannels === 1 ? 1 : 2 };
         session = active;
         try {
             ensureContext();
@@ -234,13 +278,14 @@
             }
             onStream?.();
             const reader = response.body.getReader();
-            let remaining = new Uint8Array();
+            let remaining = EMPTY_BYTES;
             let channels, rate;
             const pcm = response.headers.get('X-SoundBot-PCM');
             if (pcm) {
                 [rate, channels] = pcm.split('/').map(Number);
                 if (!Number.isInteger(rate) || rate < 8000 || rate > 384000 ||
                     !Number.isInteger(channels) || channels < 1 || channels > 32) throw new Error('音频预览格式无效');
+                active.channels = channels === 1 ? 1 : 2;
             }
             let scheduled = context.currentTime;
             let origin;
@@ -253,19 +298,24 @@
                     }
                     const { value, done } = await reader.read();
                     if (done || active.abort.signal.aborted) break;
-                    const combined = new Uint8Array(remaining.length + value.length);
-                    combined.set(remaining);
-                    combined.set(value, remaining.length);
-                    remaining = combined;
+                    if (remaining.length === 0) {
+                        remaining = value;
+                    } else {
+                        const combined = new Uint8Array(remaining.length + value.length);
+                        combined.set(remaining);
+                        combined.set(value, remaining.length);
+                        remaining = combined;
+                    }
                     if (!channels) {
                         if (remaining.length < 44) continue;
-                        const header = new DataView(remaining.buffer);
+                        const header = new DataView(remaining.buffer, remaining.byteOffset, remaining.byteLength);
                         channels = header.getUint16(22, true);
                         rate = header.getUint32(24, true);
                         expectedBytes = header.getUint32(40, true);
                         if (header.getUint32(0, false) !== 0x52494646 || !channels || channels > 32 ||
                             !rate || header.getUint16(34, true) !== 16) throw new Error('音频预览格式无效');
-                        remaining = remaining.slice(44);
+                        active.channels = channels === 1 ? 1 : 2;
+                        remaining = remaining.length === 44 ? EMPTY_BYTES : remaining.slice(44);
                     }
                     const frames = Math.floor(remaining.length / (channels * 2));
                     if (!frames) continue;
@@ -278,7 +328,7 @@
                             data[frame] = samples.getInt16((frame * channels + channel) * 2, true) / 32768;
                         }
                     }
-                    remaining = remaining.slice(consumed);
+                    remaining = consumed === remaining.length ? EMPTY_BYTES : remaining.slice(consumed);
                     if (pcm) onRendered?.(buffer, offset + receivedBytes / (channels * 2 * rate));
                     receivedBytes += consumed;
                     if (origin === undefined) {
@@ -319,7 +369,7 @@
 
     const scriptURL = document.currentScript.src;
     window.SoundBotPlayback = { playSource, playPCM, setVolume, currentTime, levels, spectrum, stop, renderedPeaks,
-        meterReading, resetMeterReading, clearPeakWarning,
+        meterReading, resetMeterReading, clearPeakWarning, activeChannels,
         get generation() { return meterEpoch; },
         get active() { return !!session; } };
 })();

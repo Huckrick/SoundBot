@@ -31,10 +31,16 @@ const aliases = {
     'en-GB': 'en', 'pt-PT': 'pt-BR', 'es-MX': 'es', 'ja-JP': 'ja'
 };
 for (const [input, id] of Object.entries(aliases)) assert.equal(locale.normalize(input), id);
-for (const input of [null, '', 'unknown', 'fr', '__proto__', '<img>']) {
+for (const input of [null, '', 'unknown', 'fr', 'de-DE', '__proto__', '<img>']) {
     assert.equal(locale.normalize(input), null);
-    assert.equal(locale.create(input).locale, 'zh-CN');
+    assert.equal(locale.create(input).locale, 'en');
 }
+assert.equal(locale.defaultLocale, 'en');
+assert.equal(locale.resolve(['fr-FR', 'de-DE']), 'en');
+assert.equal(locale.resolve(['fr-FR', 'zh-Hans-CN']), 'zh-CN');
+assert.equal(locale.resolve(['zh-Hant-TW', 'en-US']), 'zh-TW');
+assert.equal(locale.resolve(['ko-KR', 'ja-JP']), 'ja');
+assert.equal(locale.resolve([]), 'en');
 assert.equal(locale.create('en').t('选择 {name}', { name: '$& {other}.wav' }), 'Select $& {other}.wav');
 assert.equal(locale.create('es').t('结果：{count}', { count: 12345 }), 'Resultados: 12.345');
 assert.equal(locale.create('pt-BR').number(1.5), '1,5');

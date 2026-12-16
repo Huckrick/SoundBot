@@ -121,7 +121,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   chooseDawDirectory: () => ipcRenderer.invoke('choose-daw-directory'),
   automation: {
     chooseDirectory: () => ipcRenderer.invoke('automation-directory'),
-    configuration: (clientId, copy = false) => ipcRenderer.invoke('automation-config', clientId, copy)
+    configuration: (clientId, copy = false, format = 'toml') => ipcRenderer.invoke('automation-config', clientId, copy, format)
   },
   restoreDawDirectory: () => ipcRenderer.invoke('restore-daw-directory'),
   onDeliveryError: (callback) => ipcRenderer.on('delivery-error', (_event, message) => {

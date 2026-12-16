@@ -65,13 +65,22 @@ let savedInterfaceLocale = null;
 const t = (key, args) => interfaceLocale.t(key, args);
 const interfaceSettingsPath = () => path.join(app.getPath('userData'), 'interface.json');
 
+function detectSystemLocale() {
+  const preferred = typeof app.getPreferredSystemLanguages === 'function'
+    ? app.getPreferredSystemLanguages()
+    : [];
+  const appLocale = typeof app.getLocale === 'function' ? app.getLocale() : '';
+  return locale.resolve([...preferred, appLocale]);
+}
+
 function loadInterfaceLocale() {
   try {
     savedInterfaceLocale = locale.normalize(JSON.parse(fs.readFileSync(interfaceSettingsPath(), 'utf8')).locale);
-    interfaceLocale = locale.create(savedInterfaceLocale);
   } catch (error) {
+    savedInterfaceLocale = null;
     if (error.code !== 'ENOENT') console.warn('[Locale] Could not read interface preference:', error);
   }
+  interfaceLocale = locale.create(savedInterfaceLocale || detectSystemLocale());
 }
 
 function saveInterfaceLocale(value) {
@@ -447,7 +456,8 @@ function getBackendExecutable() {
     : 'soundbot-backend';
 
   if (rustPreview || (rustNative && !app.isPackaged)) {
-    const executable = path.join(__dirname, 'rust-backend', 'target', 'debug', exeName);
+    const profile = process.env.SOUNDBOT_RUST_PROFILE === 'release' ? 'release' : 'debug';
+    const executable = path.join(__dirname, 'rust-backend', 'target', profile, exeName);
     return fs.existsSync(executable) ? executable : null;
   }
   if (sourcePython) {
@@ -1206,7 +1216,10 @@ function createWindow() {
 
   // 加载页面
   const indexPath = path.join(__dirname, 'index.html');
-  mainWindow.loadFile(indexPath, { query: savedInterfaceLocale ? { locale: savedInterfaceLocale } : {} });
+  const query = savedInterfaceLocale
+    ? { locale: savedInterfaceLocale }
+    : { systemLocale: interfaceLocale.locale };
+  mainWindow.loadFile(indexPath, { query });
 
   mainWindow.on('close', (event) => {
     const window = mainWindow;
@@ -1214,7 +1227,7 @@ function createWindow() {
     event.preventDefault();
     if (pendingConfirmation?.purpose === 'quit') return;
     confirmInApp(window, 'quit', {
-      message: t('中间件工作台中有未交付的编辑。'),
+      message: t('工作台中有未交付的编辑。'),
       cancel: t('继续编辑'),
       confirm: t('丢弃编辑并退出')
     }).then(accepted => {
@@ -1563,13 +1576,33 @@ function setupIpcHandlers() {
   });
 
   ipcMain.handle('get-runtime-config', () => getRuntimeConfig());
-  ipcMain.handle('automation-config', async (event, clientId, copy = false) => {
+  ipcMain.handle('automation-config', async (event, clientId, copy = false, format = 'toml') => {
     if (event.sender !== mainWindow?.webContents || !/^[a-f0-9]{32}$/.test(clientId)) throw new Error('窗口不可用');
     if (rustPreview) throw new Error('当前预览版本不提供 MCP');
     const executable = getBackendExecutable();
     if (!executable) throw new Error('后端服务不可用');
     const args = [...(sourcePython && !rustNative ? [sourceBackend] : []), '--mcp-stdio', '--client-id', clientId];
-    const text = `[mcp_servers.soundbot]\ncommand = ${JSON.stringify(executable)}\nargs = ${JSON.stringify(args)}\n\n[mcp_servers.soundbot.env]\nSOUNDBOT_USER_DATA_DIR = ${JSON.stringify(app.getPath('userData'))}\n`;
+    const userData = app.getPath('userData');
+    let text;
+    if (format === 'json') {
+      text = JSON.stringify({
+        mcpServers: {
+          soundbot: {
+            command: executable,
+            args,
+            env: { SOUNDBOT_USER_DATA_DIR: userData }
+          }
+        }
+      }, null, 2) + '\n';
+    } else if (format === 'claude_code') {
+      const q = value => JSON.stringify(String(value));
+      text = `claude mcp add soundbot -e SOUNDBOT_USER_DATA_DIR=${q(userData)} -- ${q(executable)} ${args.map(q).join(' ')}\n`;
+    } else if (format === 'command') {
+      const q = value => JSON.stringify(String(value));
+      text = `SOUNDBOT_USER_DATA_DIR=${q(userData)} ${q(executable)} ${args.map(q).join(' ')}\n`;
+    } else {
+      text = `[mcp_servers.soundbot]\ncommand = ${JSON.stringify(executable)}\nargs = ${JSON.stringify(args)}\n\n[mcp_servers.soundbot.env]\nSOUNDBOT_USER_DATA_DIR = ${JSON.stringify(userData)}\n`;
+    }
     if (copy) clipboard.writeText(text);
     return text;
   });

@@ -14,22 +14,33 @@
         library: null, libraries: [], workspace: 'library', items: [], cursor: null, total: 0,
         view: 'folder', filter: {}, sort: 'newest', groupByFolder: false, displayRows: [],
         search: '', selected: null, selectedIds: new Set(),
-        range: null, waveform: null, zoom: 1, pan: 0, position: 0, loop: false, muted: false,
-        dawDirectory: null, jobs: [], facets: null, dockEditing: false
+        range: null, waveform: null, channelPeaks: null, waveDetail: null, zoom: 1, pan: 0, position: 0, loop: false, muted: false,
+        dawDirectory: null, jobs: [], facets: null, dockEditing: false, aiStage: null
     };
     let toastTimer;
     let searchTimer;
     let assistantRequest;
     let listRequest = null;
     let listQueryKey;
-    let listWindowStart = null;
-    const listPreviousWindows = [];
-    const listWindowLimit = 480;
     let peakRequest = null;
+    let waveDetailRequest = null;
+    let waveDetailTimer = null;
+    const MAX_WAVE_ZOOM = 64;
     let previewRevision = 0;
     let renderFrame = null;
     let rowWindow;
-    let rowNodes = new Map();
+    let rowPool = new Map();
+    let poolSweepTimer = null;
+    let topSpacer = null;
+    let bottomSpacer = null;
+    const ROW_UNLOAD_DELAY_MS = 45000;
+    const ROW_POOL_MAX = 240;
+    const MAX_VISIBLE_ROWS = 48;
+    const PRELOAD_AHEAD_ROWS = 36;
+    const PRELOAD_BEHIND_ROWS = 12;
+    const MAX_CONCURRENT_ARTWORK = 4;
+    const CLIP_SESSIONS_LIMIT = 128;
+    const emitWorkspaceChange = () => window.dispatchEvent(new CustomEvent('soundbot-workspace-change'));
     let effectsPreviewTimer;
     let renderedWave;
     const waveDuration = () => Math.max(state.selected?.duration || 0, renderedWave?.duration || 0);
@@ -37,6 +48,8 @@
     let libraryRevision = 0;
     let directoryRevision = 0;
     let treeView;
+    let folderSearchQuery = '';
+    let folderSearchTimer = null;
     const expandedFolders = new Set();
     let hiddenFolderEntries = [];
     let groupRevision = 0;
@@ -54,10 +67,15 @@
     let libraryPanel = 'tabDetail';
     let wwisePanel = 'tabDetail';
     const peakCache = new Map();
+    const peakCacheLimit = 64;
     const miniPeaks = new Map();
-    const miniLimit = 8192;
+    const miniLimit = 3072;
     const artCache = new Map();
+    const artCacheLimit = 2048;
+    const artBlobByHash = new Map();
     const artworkRequests = new Map();
+    let artworkBatch = null;
+    let activeArtworkLoads = 0;
     let sourceDetails;
     let detailsRequest;
     const previewItems = new WeakMap();
@@ -162,7 +180,7 @@
         if (!item || item.missing) return say(t('请选择可用的音频素材'));
         if (item.automation_result) {
             return playback.playSource(api.url(`/api/v1/automation/admin/results/${item.automation_result}/source`),
-                state.position, () => { state.position = 0; syncTransport(); });
+                state.position, () => { state.position = 0; syncTransport(); }, item.channels || 2);
         }
         const range = state.range;
         const edits = currentClip();
@@ -196,7 +214,7 @@
         }
         renderedWave = null;
         if (!audio.requiresPlaybackSource({ filePath: item.path, format: item.format })) {
-            try { return await playback.playSource(api.url(fileRoute(item.id, 'source')), start, onEnd); }
+            try { return await playback.playSource(api.url(fileRoute(item.id, 'source')), start, onEnd, item.channels || 2); }
             catch (error) {
                 if (playbackId !== previewRevision || state.selected !== item) return;
                 if (error.name === 'NotAllowedError') throw error;
@@ -235,11 +253,26 @@
         for (const id of ['dragRange', 'moveRange']) $(id).classList.toggle('hidden', !(right > left));
     }
 
+    function syncWaveAxis(stereo, visible) {
+        const axis = $('waveAxis');
+        if (!axis) return;
+        if (!visible) {
+            axis.dataset.channels = '0';
+            return;
+        }
+        axis.dataset.channels = stereo ? '2' : '1';
+        const top = $('waveLaneTop');
+        const bottom = $('waveLaneBottom');
+        if (top) top.textContent = stereo ? 'L' : 'M';
+        if (bottom) bottom.textContent = 'R';
+    }
+
     function drawWave(position) {
         const item = state.selected;
         const canvas = $('wave');
         const duration = waveDuration();
         if (!item || !state.waveform) {
+            syncWaveAxis(false, false);
             canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
             return;
         }
@@ -252,12 +285,35 @@
                 if (wet >= 0) return wet;
                 return time < original ? state.waveform[Math.floor(time / original * state.waveform.length)] || 0 : 0;
             });
+            const hasStereo = (renderedWave.channels >= 2) || Boolean(state.channelPeaks?.length >= 2);
+            renderedWave.channelData = hasStereo ? [0, 1].map(ch => Float32Array.from({ length: 2000 }, (_, index) => {
+                const time = index / 2000 * duration;
+                const wet = useRendered(time)
+                    ? (renderedWave.channels >= 2
+                        ? renderedWave.channelPeakBetween(ch, time, (index + 1) / 2000 * duration)
+                        : renderedWave.peakBetween(time, (index + 1) / 2000 * duration))
+                    : -1;
+                if (wet >= 0) return wet;
+                const dryLane = state.channelPeaks?.[ch] || state.waveform;
+                return time < original ? dryLane[Math.floor(time / original * dryLane.length)] || 0 : 0;
+            })) : null;
             renderedWave.painted = renderedWave.revision;
             positionRangeHandles();
             showRange();
         }
+        const channelPeaks = renderedWave?.channelData || state.channelPeaks;
+        const detailSlice = renderedWave ? null : (state.waveDetail?.fileId === item.id ? state.waveDetail : null);
+        const isStereo = Boolean(
+            (Array.isArray(detailSlice?.channelEnvelopes) && detailSlice.channelEnvelopes.length >= 2)
+            || (Array.isArray(channelPeaks) && channelPeaks.length >= 2)
+        );
+        syncWaveAxis(isStereo, true);
         waveform.renderMain(canvas, {
-            waveformData: renderedWave?.data || state.waveform, duration, zoomLevel: state.zoom,
+            waveformData: renderedWave?.data || state.waveform,
+            channelPeaks,
+            detailSlice,
+            showChannelLabels: false,
+            duration, zoomLevel: state.zoom,
             scrollOffset: canvas.clientWidth * state.pan, progress: position / (duration || 1),
             activeColor: color('--tx1'), inactiveColor: color('--tx2'), inactiveOpacity: 0.6,
             backgroundColor: color('--bg0'), selectionColor: color('--tx1'),
@@ -266,14 +322,113 @@
         });
     }
 
+    function clearWaveDetail() {
+        clearTimeout(waveDetailTimer);
+        waveDetailTimer = null;
+        waveDetailRequest?.abort();
+        waveDetailRequest = null;
+        state.waveDetail = null;
+    }
+
+    function scheduleWaveDetail() {
+        const item = state.selected;
+        const duration = item?.duration || 0;
+        if (!item || item.missing || item.automation_result || renderedWave || !state.waveform || !(duration > 0) || state.zoom <= 1.25) {
+            clearTimeout(waveDetailTimer);
+            waveDetailTimer = null;
+            waveDetailRequest?.abort();
+            waveDetailRequest = null;
+            if (state.waveDetail && (state.zoom <= 1.25 || renderedWave || state.waveDetail.fileId !== item?.id)) {
+                state.waveDetail = null;
+            }
+            return;
+        }
+        const viewStart = Math.max(0, (state.pan / state.zoom) * duration);
+        const viewEnd = Math.min(duration, ((state.pan + 1) / state.zoom) * duration);
+        const viewSpan = viewEnd - viewStart;
+        if (!(viewSpan > 0)) return;
+
+        const canvasWidth = Math.max(300, $('wave').clientWidth || 1000);
+        const dpr = Math.max(2, Math.min(3, window.devicePixelRatio || 1));
+        const desiredVisibleBins = Math.min(2400, Math.round(canvasWidth * Math.min(dpr, 2)));
+        const current = state.waveDetail;
+        if (current && current.fileId === item.id) {
+            const eps = Math.max(duration * 0.0005, 1e-4);
+            const covers = current.start <= viewStart + eps && current.end >= viewEnd - eps;
+            const visibleBins = current.bins * (viewSpan / Math.max(1e-6, current.end - current.start));
+            if (covers && visibleBins >= desiredVisibleBins * 0.72) return;
+        }
+
+        clearTimeout(waveDetailTimer);
+        waveDetailTimer = setTimeout(() => {
+            waveDetailTimer = null;
+            if (state.selected !== item || !state.waveform || renderedWave || state.zoom <= 1.25) return;
+            const activeStart = Math.max(0, (state.pan / state.zoom) * duration);
+            const activeEnd = Math.min(duration, ((state.pan + 1) / state.zoom) * duration);
+            const activeSpan = activeEnd - activeStart;
+            if (!(activeSpan > 0)) return;
+
+            const padStart = Math.max(0, activeStart - activeSpan * 0.5);
+            const padEnd = Math.min(duration, activeEnd + activeSpan * 0.5);
+            const base = state.waveform;
+            const baseCount = base.length;
+            let bin0 = Math.max(0, Math.floor((padStart / duration) * baseCount));
+            let bin1 = Math.min(baseCount, Math.ceil((padEnd / duration) * baseCount));
+            if (bin1 <= bin0) bin1 = Math.min(baseCount, bin0 + 1);
+            const reqStart = (bin0 / baseCount) * duration;
+            const reqEnd = (bin1 / baseCount) * duration;
+            let baseWindowMax = 0;
+            for (let i = bin0; i < bin1; i++) {
+                const value = Math.abs(base[i]);
+                if (value > baseWindowMax) baseWindowMax = value;
+            }
+
+            waveDetailRequest?.abort();
+            const controller = waveDetailRequest = new AbortController();
+            const url = fileRoute(item.id, 'waveform', {
+                start: reqStart.toFixed(6),
+                end: reqEnd.toFixed(6),
+                points: '2400'
+            });
+            api.get(url, { signal: controller.signal }).then(result => {
+                if (controller.signal.aborted || state.selected !== item || !Array.isArray(result.envelope)) return;
+                const rawMax = Number(result.raw_max) || 0;
+                const scale = baseWindowMax > 0.0005 ? baseWindowMax : rawMax;
+                const scaleSeries = arr => {
+                    const out = new Float32Array(arr.length);
+                    for (let i = 0; i < arr.length; i++) out[i] = arr[i] * scale;
+                    return out;
+                };
+                const envelope = scaleSeries(result.envelope);
+                const channelEnvelopes = Array.isArray(result.channel_envelopes) && result.channel_envelopes.length >= 2
+                    ? result.channel_envelopes.map(scaleSeries)
+                    : null;
+                state.waveDetail = {
+                    fileId: item.id,
+                    start: Number(result.start),
+                    end: Number(result.end),
+                    bins: Number(result.bins) || Math.floor(envelope.length / 2),
+                    envelope,
+                    channelEnvelopes
+                };
+                drawWave(playback.active ? playback.currentTime() : state.position);
+            }).catch(() => {});
+        }, 55);
+    }
+
     function showRange() {
+        const wIn = $('wIn');
+        const wOut = $('wOut');
+        const wSel = $('wSel');
+        if (!wIn && !wOut && !wSel) return;
         const range = state.range;
-        $('wIn').textContent = `${t('入点')} ${range ? fmt(range[0]) : '—'}`;
-        $('wOut').textContent = `${t('出点')} ${range ? fmt(range[1]) : '—'}`;
-        $('wSel').textContent = range ? `${t('选区')} ${fmt(range[1] - range[0])}`
-            : t('拖动波形框选');
-        const tail = Math.max(0, (renderedWave?.duration || 0) - (range?.[1] ?? state.selected?.duration ?? 0));
-        if (tail > 0.001) $('wSel').textContent += ` · ${t('效果尾音')} +${fmt(tail)}`;
+        if (wIn) wIn.textContent = `${t('入点')} ${range ? fmt(range[0]) : '—'}`;
+        if (wOut) wOut.textContent = `${t('出点')} ${range ? fmt(range[1]) : '—'}`;
+        if (wSel) {
+            wSel.textContent = range ? `${t('选区')} ${fmt(range[1] - range[0])}` : t('拖动波形框选');
+            const tail = Math.max(0, (renderedWave?.duration || 0) - (range?.[1] ?? state.selected?.duration ?? 0));
+            if (tail > 0.001) wSel.textContent += ` · ${t('效果尾音')} +${fmt(tail)}`;
+        }
     }
 
     function updateRange() {
@@ -292,6 +447,8 @@
             clipSessions.delete(state.selected.id);
             return;
         }
+        if (clipSessions.has(state.selected.id)) clipSessions.delete(state.selected.id);
+        else if (clipSessions.size >= CLIP_SESSIONS_LIMIT) clipSessions.delete(clipSessions.keys().next().value);
         clipSessions.set(state.selected.id, {
             name,
             range: state.range && [...state.range],
@@ -302,8 +459,21 @@
     function editorClip() {
         const clip = currentClip();
         if (!clip) return null;
-        const item = { ...state.selected, filename: $('clipName').value.trim() || state.selected.filename, peaks: state.waveform };
+        const item = { ...state.selected, filename: $('clipName').value.trim() || state.selected.filename,
+            peaks: state.waveform, channelPeaks: state.channelPeaks };
         return { item, clip };
+    }
+
+    function downsampleLane(values, target = 256) {
+        const out = new Float32Array(target);
+        for (let index = 0; index < target; index++) {
+            const lo = Math.floor(index * values.length / target);
+            const hi = Math.max(lo + 1, Math.floor((index + 1) * values.length / target));
+            let peak = 0;
+            for (let i = lo; i < hi && i < values.length; i++) if (values[i] > peak) peak = values[i];
+            out[index] = peak;
+        }
+        return out;
     }
 
     async function select(item, play = false) {
@@ -312,11 +482,14 @@
         peakRequest?.abort();
         stop(true);
         state.selected = item;
+        emitWorkspaceChange();
         const saved = item && clipSessions.get(item.id);
         fx()?.resetLoudness();
         if (isLibrary()) showLibraryEffects();
         state.range = saved?.range && saved.range[1] <= item.duration ? [...saved.range] : null;
         state.waveform = null;
+        state.channelPeaks = null;
+        clearWaveDetail();
         state.zoom = 1;
         state.pan = 0;
         $('zoomLevel').textContent = '100%';
@@ -327,7 +500,9 @@
         $('editorFileName').textContent = item?.title || item?.filename || '—';
         $('clipName').value = saved?.name || '';
         $('editorSourceBadge').textContent = item?.automation_result ? t('自动化渲染') : libraryName(state.library);
-        $('sampleRateInfo').textContent = item?.sample_rate ? `${number(item.sample_rate)} Hz` : '';
+        $('sampleRateInfo').textContent = item?.sample_rate
+            ? `${number(item.sample_rate)} Hz · ${item.channels === 1 ? 'Mono' : item.channels ? `${item.channels}ch` : ''}`.replace(/ · $/, '')
+            : '';
         updateRange();
         if (isLibrary()) {
             for (const row of $('rows').querySelectorAll('[data-file-id]')) {
@@ -343,7 +518,10 @@
         const cached = peakCache.get(key);
         if (play) attempt(playLibrary);
         if (cached) {
-            state.waveform = cached;
+            peakCache.delete(key);
+            peakCache.set(key, cached);
+            state.waveform = cached.peaks || cached;
+            state.channelPeaks = cached.channelPeaks || null;
             setText($('waveformStatus'), '');
             syncTransport();
             return;
@@ -355,17 +533,18 @@
                 ? `/api/v1/automation/admin/results/${item.automation_result}/waveform` : fileRoute(item.id, 'waveform');
             const result = await api.get(waveRoute, { signal: current.signal });
             if (current.signal.aborted) return;
-            state.waveform = result.peaks;
+            const peaks = Float32Array.from(result.peaks);
+            const channelPeaks = Array.isArray(result.channel_peaks) && result.channel_peaks.length >= 2
+                ? result.channel_peaks.map(ch => Float32Array.from(ch)) : null;
+            state.waveform = peaks;
+            state.channelPeaks = channelPeaks;
             if (!item.duration && result.duration) item.duration = result.duration;
-            rememberPreview(peakCache, key, result.peaks, 512);
+            if (!item.channels && result.channels) item.channels = result.channels;
+            rememberPreview(peakCache, key, { peaks, channelPeaks }, peakCacheLimit);
             if ((!item.source_fingerprint || result.source_fingerprint === item.source_fingerprint) && !miniPeaks.has(key)) {
-                const compact = new Float32Array(256);
-                for (let index = 0; index < compact.length; index++) {
-                    const lo = Math.floor(index * result.peaks.length / compact.length);
-                    const hi = Math.floor((index + 1) * result.peaks.length / compact.length);
-                    compact[index] = Math.max(...result.peaks.slice(lo, hi));
-                }
-                rememberPreview(miniPeaks, key, compact, miniLimit);
+                const compact = downsampleLane(peaks, 256);
+                const compactChannels = channelPeaks ? channelPeaks.map(ch => downsampleLane(ch, 256)) : null;
+                rememberPreview(miniPeaks, key, { peaks: compact, channelPeaks: compactChannels }, miniLimit);
             }
             scheduleMiniPeaks();
             setText($('waveformStatus'), '');
@@ -578,6 +757,7 @@
 
     function bindWave() {
         const canvas = $('wave');
+        const waveArea = canvas.closest('.wave-gesture');
         let gesture;
         let moving;
         const move = $('moveRange');
@@ -591,16 +771,30 @@
         };
         move.onpointerdown = event => {
             if (event.button !== 0 || !state.range) return;
+            event.preventDefault();
+            event.stopPropagation();
             previewRevision++;
             stop();
-            moving = { range: [...state.range], x: event.clientX, pointer: event.pointerId };
-            move.setPointerCapture(event.pointerId);
+            const controller = new AbortController();
+            const pointerId = event.pointerId;
+            const origin = { range: [...state.range], x: event.clientX };
+            moving = { pointer: pointerId, controller };
+            try { move.setPointerCapture(pointerId); } catch { /* window listeners track drag */ }
+            const opts = { signal: controller.signal };
+            const endMove = pointer => {
+                if (pointer && pointer.pointerId !== pointerId) return;
+                controller.abort();
+                if (moving?.pointer === pointerId) moving = null;
+            };
+            window.addEventListener('pointermove', pointer => {
+                if (pointer.pointerId !== pointerId) return;
+                const width = canvas.clientWidth || 1;
+                moveBy(origin.range, (pointer.clientX - origin.x) / width * waveDuration() / state.zoom);
+            }, opts);
+            window.addEventListener('pointerup', endMove, opts);
+            window.addEventListener('pointercancel', endMove, opts);
+            window.addEventListener('blur', () => endMove(), opts);
         };
-        move.onpointermove = event => {
-            if (moving?.pointer !== event.pointerId) return;
-            moveBy(moving.range, (event.clientX - moving.x) / canvas.clientWidth * waveDuration() / state.zoom);
-        };
-        move.onlostpointercapture = () => { moving = null; };
         move.onkeydown = event => {
             if (!state.range || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
             event.preventDefault();
@@ -611,31 +805,35 @@
         bindAudioDrag($('btnDawDrag'), selectedDelivery, null, true);
         const timeAt = (event, duration = waveDuration()) => {
             const rect = canvas.getBoundingClientRect();
+            if (!rect.width) return 0;
             const fraction = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
             return duration * (fraction + state.pan) / state.zoom;
         };
-        canvas.onpointerdown = event => {
-            if (!state.selected?.duration || event.button !== 0) return;
+        const edgeIndexAt = event => {
+            if (!state.range || !state.selected?.duration) return -1;
+            const width = canvas.clientWidth;
+            if (!width) return -1;
             const t = timeAt(event);
-            const threshold = waveDuration() / canvas.clientWidth / state.zoom * 9;
-            const edge = state.range?.findIndex(value => Math.abs(t - value) < threshold) ?? -1;
-            gesture = { x: event.clientX, anchor: edge < 0 ? t : state.range[1 - edge], previous: state.range,
-                duration: waveDuration() };
-            canvas.setPointerCapture(event.pointerId);
+            const threshold = waveDuration() / width / state.zoom * 10;
+            return state.range.findIndex(value => Math.abs(t - value) < threshold);
         };
-        canvas.onpointermove = event => {
-            if (!gesture || (!gesture.moved && Math.abs(event.clientX - gesture.x) < 3)) return;
-            if (!gesture.moved) {
-                previewRevision++;
-                stop();
-                gesture.moved = true;
-            }
-            state.range = [gesture.anchor, timeAt(event, gesture.duration)].map(time => Math.min(state.selected.duration, time)).sort((a, b) => a - b);
-            updateRange();
-        };
-        canvas.onpointerup = event => {
+        const cancelGesture = () => {
             if (!gesture) return;
-            if (!gesture.moved) {
+            const active = gesture;
+            gesture = null;
+            active.controller.abort();
+            if (active.moved) {
+                state.range = active.previous;
+                updateRange();
+            }
+        };
+        const finishGesture = (event, commitOnly = false) => {
+            if (!gesture) return;
+            const active = gesture;
+            gesture = null;
+            active.controller.abort();
+            if (!active.moved) {
+                if (commitOnly || !event) return;
                 const wasPlaying = playback.active;
                 previewRevision++;
                 stop();
@@ -652,23 +850,83 @@
                 }
                 if (wasPlaying) attempt(playLibrary);
             } else {
-                state.position = state.range[0];
-                if (state.range[1] - state.range[0] <= 0.001) state.range = null;
+                if (event) {
+                    const current = timeAt(event, active.duration);
+                    state.range = [active.anchor, current]
+                        .map(time => Math.max(0, Math.min(state.selected.duration, time)))
+                        .sort((a, b) => a - b);
+                }
+                if (!state.range || state.range[1] - state.range[0] <= 0.001) {
+                    state.range = null;
+                } else {
+                    state.position = state.range[0];
+                }
                 updateRange();
             }
-            gesture = null;
         };
-        canvas.onlostpointercapture = () => {
-            if (gesture?.moved) {
-                state.range = gesture.previous;
+        waveArea.onpointermove = event => {
+            if (gesture || moving) return;
+            if (event.target.closest('.range-handle')) return;
+            waveArea.style.cursor = edgeIndexAt(event) >= 0 ? 'ew-resize' : 'crosshair';
+        };
+        waveArea.onpointerdown = event => {
+            if (!state.selected?.duration || event.button !== 0 || !event.isPrimary) return;
+            if (event.target.closest('.range-handle')) return;
+            event.preventDefault();
+            canvas.focus({ preventScroll: true });
+            if (gesture) finishGesture(null, true);
+            const t = timeAt(event);
+            const edge = edgeIndexAt(event);
+            const controller = new AbortController();
+            const pointerId = event.pointerId;
+            gesture = {
+                pointerId,
+                x: event.clientX,
+                anchor: edge < 0 ? Math.min(state.selected.duration, t) : state.range[1 - edge],
+                previous: state.range ? [...state.range] : null,
+                duration: waveDuration(),
+                moved: false,
+                controller
+            };
+            try { waveArea.setPointerCapture(pointerId); } catch { /* window listeners track drag */ }
+            const opts = { signal: controller.signal };
+            window.addEventListener('pointermove', pointer => {
+                if (!gesture || pointer.pointerId !== pointerId) return;
+                if (!(pointer.buttons & 1)) {
+                    finishGesture(pointer, true);
+                    return;
+                }
+                if (!gesture.moved && Math.abs(pointer.clientX - gesture.x) < 2) return;
+                if (!gesture.moved) {
+                    previewRevision++;
+                    stop();
+                    gesture.moved = true;
+                }
+                state.range = [gesture.anchor, timeAt(pointer, gesture.duration)]
+                    .map(time => Math.max(0, Math.min(state.selected.duration, time)))
+                    .sort((a, b) => a - b);
                 updateRange();
-            }
-            gesture = null;
+            }, opts);
+            window.addEventListener('pointerup', pointer => {
+                if (!gesture || pointer.pointerId !== pointerId) return;
+                finishGesture(pointer, false);
+            }, opts);
+            window.addEventListener('pointercancel', pointer => {
+                if (!gesture || pointer.pointerId !== pointerId) return;
+                finishGesture(pointer, true);
+            }, opts);
+            window.addEventListener('blur', () => finishGesture(null, true), opts);
+            window.addEventListener('keydown', key => {
+                if (key.key === 'Escape') {
+                    key.preventDefault();
+                    cancelGesture();
+                }
+            }, { ...opts, capture: true });
         };
         canvas.onkeydown = event => {
             if (event.key === 'Escape') { state.range = null; updateRange(); }
         };
-        $('zoomIn').onclick = () => { state.zoom = Math.min(state.zoom * 1.5, 16); updateZoom(); };
+        $('zoomIn').onclick = () => { state.zoom = Math.min(state.zoom * 1.5, MAX_WAVE_ZOOM); updateZoom(); };
         $('zoomOut').onclick = () => { state.zoom = Math.max(state.zoom / 1.5, 1); updateZoom(); };
         $('zoomReset').onclick = () => { state.zoom = 1; updateZoom(); };
         let wheelFrame = null;
@@ -683,7 +941,7 @@
                 const pointer = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
                 const anchor = (state.pan + pointer) / state.zoom;
                 const delta = Math.max(-320, Math.min(320, event.deltaY * scale));
-                state.zoom = Math.max(1, Math.min(16, state.zoom * Math.exp(-delta * 0.003)));
+                state.zoom = Math.max(1, Math.min(MAX_WAVE_ZOOM, state.zoom * Math.exp(-delta * 0.003)));
                 state.pan = anchor * state.zoom - pointer;
             }
             state.pan = Math.max(0, Math.min(state.zoom - 1, state.pan));
@@ -702,9 +960,13 @@
             $('zoomLevel').textContent = `${Math.round(state.zoom * 100)}%`;
             positionRangeHandles();
             syncTransport();
+            scheduleWaveDetail();
         }
         new ResizeObserver(() => {
-            if (isSourceEditing()) drawWave(playback.active ? playback.currentTime() : state.position);
+            if (isSourceEditing()) {
+                drawWave(playback.active ? playback.currentTime() : state.position);
+                scheduleWaveDetail();
+            }
         }).observe(canvas);
         for (const id of ['fadeIn', 'fadeOut', 'clipGain', 'clipName', 'dawRate', 'dawBits', 'dawChannels']) $(id).oninput = () => {
             updateDragHandle();
@@ -754,6 +1016,8 @@
         clearTimeout(searchTimer);
         listRequest?.abort();
         previewBatch?.abort();
+        artworkBatch?.abort();
+        artworkBatch = null;
         await select(null);
         if (!library || !state.library) {
             state.search = '';
@@ -763,17 +1027,34 @@
             renderSortControls();
         }
         state.library = library;
+        state.aiStage = null;
+        clearRowPool();
+        clearArtCache();
+        peakCache.clear();
+        miniPeaks.clear();
+        failedPeaks.clear();
+        failedArtwork.clear();
+        detailsRequest?.controller.abort();
+        detailsRequest = null;
+        sourceDetails = null;
+        renderedWave = null;
+        clearWaveDetail();
+        waveform.invalidate($('wave'));
         hiddenFolderEntries = library ? loadHiddenFolderEntries(library.id) : [];
         state.filter = {};
         expandedFolders.clear();
+        clearTimeout(folderSearchTimer);
+        folderSearchTimer = null;
+        folderSearchQuery = '';
+        if ($('treeSearch')) $('treeSearch').value = '';
         state.facets = null;
         renderFilterSummary();
         state.selectedIds.clear();
         state.jobs = [];
+        emitWorkspaceChange();
         state.items = [];
         state.displayRows = [];
         listQueryKey = null;
-        listPreviousWindows.length = 0;
         state.cursor = null;
         state.total = 0;
         invalidateDelivery();
@@ -819,33 +1100,88 @@
         return api.get(route(`/catalog?${params}`), { signal });
     }
 
-    async function loadItems(reset = false, navigation) {
+    function releasePooledEntry(entry) {
+        if (entry?.canvas) {
+            waveform.invalidate(entry.canvas);
+            entry.canvas.width = 0;
+            entry.canvas.height = 0;
+        }
+        if (entry?.node) {
+            for (const img of entry.node.querySelectorAll('img')) {
+                img.removeAttribute('src');
+                img.remove();
+            }
+        }
+    }
+
+    function clearRowPool() {
+        clearTimeout(poolSweepTimer);
+        poolSweepTimer = null;
+        for (const entry of rowPool.values()) releasePooledEntry(entry);
+        rowPool.clear();
+        rowWindow = null;
+    }
+
+    function schedulePoolSweep() {
+        if (poolSweepTimer !== null) return;
+        poolSweepTimer = setTimeout(() => {
+            poolSweepTimer = null;
+            const now = Date.now();
+            let hasPending = false;
+            for (const [key, entry] of rowPool.entries()) {
+                if (!entry.leftAt) continue;
+                if (now - entry.leftAt >= ROW_UNLOAD_DELAY_MS) {
+                    releasePooledEntry(entry);
+                    rowPool.delete(key);
+                } else {
+                    hasPending = true;
+                }
+            }
+            if (hasPending) schedulePoolSweep();
+        }, 1200);
+    }
+
+    function maybePrefetchAhead() {
+        if (!isLibrary() || state.aiStage || !state.cursor || listRequest) return;
+        const box = $('rows');
+        if (!box || box.scrollTop <= 0) return;
+        const remaining = box.scrollHeight - box.scrollTop - box.clientHeight;
+        const threshold = Math.max(ROW * 28, box.clientHeight * 2.0);
+        if (remaining < threshold) attempt(() => loadItems(false));
+    }
+
+    async function loadItems(reset = false) {
         if (!isLibrary()) {
             if (reset) listQueryKey = null;
             return;
         }
-        if (!state.library || (!reset && (listRequest || (navigation !== 'previous' && !state.cursor)))) return;
+        if (reset && state.aiStage) {
+            state.aiStage = null;
+            renderFilterSummary();
+        }
+        if (state.aiStage) return;
+        if (!state.library || (!reset && (listRequest || !state.cursor))) return;
         // While a new query is debouncing, the visible cursor still belongs to the previous
         // result set. Paging with it would mix old positions into the new query.
         if (!reset && listQueryKey !== catalogKey()) return;
         if (reset) {
             listRequest?.abort();
-            if (listQueryKey !== catalogKey()) previewBatch?.abort();
+            if (listQueryKey !== catalogKey()) {
+                previewBatch?.abort();
+                artworkBatch?.abort();
+                artworkBatch = null;
+            }
+            clearRowPool();
         }
-        if (!reset && !navigation && state.items.length >= listWindowLimit) return;
         const request = listRequest = new AbortController();
         const key = catalogKey();
         renderSortControls();
-        const cursor = navigation === 'previous' ? listPreviousWindows.at(-1) : reset ? null : state.cursor;
+        const cursor = reset ? null : state.cursor;
         try {
             const result = await browseCatalog(120, cursor, request.signal, reset);
             if (request.signal.aborted || key !== catalogKey()) return;
-            if (reset) { listPreviousWindows.length = 0; listWindowStart = null; }
-            if (navigation === 'next') listPreviousWindows.push(listWindowStart);
-            if (navigation === 'previous') listPreviousWindows.pop();
-            if (navigation) listWindowStart = cursor;
             listQueryKey = key;
-            state.items = reset || navigation ? result.files : [...state.items, ...result.files];
+            state.items = reset ? result.files : [...state.items, ...result.files];
             state.displayRows = state.groupByFolder && !state.search.trim() ? state.items.flatMap((item, index) =>
                 state.items[index - 1]?.folder_key === item.folder_key ? [item] : [{ folder: item.folder_key }, item]
             ) : state.items;
@@ -858,12 +1194,14 @@
                 state.library.file_count = result.total;
                 renderLibraryPicker();
             }
-            if (reset || navigation) $('rows').scrollTop = 0;
-            renderRows(!reset && !navigation);
+            if (reset) $('rows').scrollTop = 0;
+            renderRows(!reset);
+            emitWorkspaceChange();
         } catch (error) {
             if (error.name !== 'AbortError') throw error;
         } finally {
             if (listRequest === request) listRequest = null;
+            maybePrefetchAhead();
         }
     }
 
@@ -876,34 +1214,64 @@
     function renderRows(scrolling = false) {
         if (clipDrag) { refreshRowsAfterDrag = true; return; }
         refreshRowsAfterDrag = false;
-        $('rowCount').textContent = t('结果：{count}', { count: state.total });
+        $('rowCount').textContent = state.aiStage
+            ? t('AI 精选：{count}', { count: state.displayRows.length })
+            : t('结果：{count}', { count: state.total });
         if (!scrolling) renderBulkActions();
         const box = $('rows');
-        const first = Math.max(0, Math.floor(box.scrollTop / ROW) - 5);
-        const count = Math.max(16, Math.ceil(box.clientHeight / ROW) + 10);
+        const viewportRows = Math.max(12, Math.ceil((box.clientHeight || 600) / ROW));
+        const overscan = Math.min(10, Math.max(4, Math.floor((MAX_VISIBLE_ROWS - viewportRows) / 2)));
+        const first = Math.max(0, Math.floor(box.scrollTop / ROW) - overscan);
+        const count = Math.min(MAX_VISIBLE_ROWS, viewportRows + overscan * 2);
         const last = Math.min(first + count, state.displayRows.length);
         if (scrolling && rowWindow?.first === first && rowWindow?.last === last) {
             scheduleMiniPeaks();
             return;
         }
         rowWindow = { first, last };
-        const nextRows = scrolling ? rowNodes : new Map();
+        const now = Date.now();
+        if (!scrolling) clearRowPool();
+        if (!topSpacer) {
+            topSpacer = el('div');
+            topSpacer.setAttribute('aria-hidden', 'true');
+        }
+        if (!bottomSpacer) {
+            bottomSpacer = el('div');
+            bottomSpacer.setAttribute('aria-hidden', 'true');
+        }
+        const visibleSet = new Set();
         const parts = [];
-        if (!first && listPreviousWindows.length) parts.push(button(t('上一页'), () => loadItems(false, 'previous'), 'more'));
-        if (first) { const space = el('div'); space.style.height = `${first * ROW}px`; parts.push(space); }
-        for (const item of state.displayRows.slice(first, last)) {
-            const existing = scrolling && rowNodes.get(item);
-            if (existing) {
-                nextRows.delete(item);
-                nextRows.set(item, existing);
-                parts.push(existing);
+        const canvasesToPaint = [];
+        if (first > 0) {
+            topSpacer.style.height = `${first * ROW}px`;
+            parts.push(topSpacer);
+        }
+        for (let idx = first; idx < last; idx++) {
+            const item = state.displayRows[idx];
+            visibleSet.add(item);
+            const pooled = rowPool.get(item);
+            if (pooled) {
+                pooled.leftAt = 0;
+                rowPool.delete(item);
+                rowPool.set(item, pooled);
+                if (!item.folder) {
+                    pooled.node.classList.toggle('sel', state.selected?.id === item.id);
+                    const checkbox = pooled.checkbox;
+                    if (checkbox) checkbox.checked = state.selectedIds.has(item.id);
+                    if (pooled.canvas) canvasesToPaint.push(pooled.canvas);
+                    if (pooled.cover && !item.missing) {
+                        const key = previewKey(item);
+                        if (artCache.has(key)) showArtwork(pooled.cover, artCache.get(key));
+                    }
+                }
+                parts.push(pooled.node);
                 continue;
             }
             if (item.folder) {
                 const label = item.folder.split('/').filter(Boolean).at(-1) || item.folder;
                 const heading = button(label, () => setFilter({ folder: item.folder }), 'folder-hdr');
                 heading.title = item.folder;
-                nextRows.set(item, heading);
+                rowPool.set(item, { node: heading, canvas: null, cover: null, checkbox: null, leftAt: 0 });
                 parts.push(heading);
                 continue;
             }
@@ -919,7 +1287,9 @@
             check.onchange = () => {
                 if (check.checked) state.selectedIds.add(item.id); else state.selectedIds.delete(item.id);
                 renderBulkActions();
+                emitWorkspaceChange();
             };
+            const coverNode = assetCover(item);
             const thumb = miniCanvas(item);
             let waveHandle = thumb;
             if (playable) {
@@ -928,10 +1298,10 @@
                 handle.append(thumb);
                 bindAudioDrag(handle, () => wholeDrag(item));
             }
-            name.append(check, assetCover(item), waveHandle, el('span', item.title || item.filename, 'file-title'));
+            name.append(check, coverNode, waveHandle, el('span', item.title || item.filename, 'file-title'));
             row.append(name, el('span', fmt(item.duration), 'meta'),
                 el('span', item.sample_rate ? `${item.sample_rate / 1000}k` : '—', 'meta'),
-                el('span', item.channels || '—', 'meta'),
+                el('span', item.channels === 1 ? 'M' : item.channels === 2 ? 'ST' : item.channels || '—', 'meta'),
                 el('span', [item.ucs, ...item.tags].filter(Boolean).join(' · '), 'tags'),
                 el('span', t(item.missing ? '离线' : item.probe_error ? '读取异常' : item.favorite ? '已收藏' : ''), 'state'));
             row.title = item.path;
@@ -939,15 +1309,34 @@
                 if (state.selected?.id !== item.id) attempt(() => select(item, true));
                 else if (!playback.active) attempt(playLibrary);
             };
-            nextRows.set(item, row);
+            rowPool.set(item, { node: row, canvas: thumb, cover: coverNode, checkbox: check, leftAt: 0 });
+            canvasesToPaint.push(thumb);
             parts.push(row);
         }
-        if (state.displayRows.length > last) {
-            const space = el('div'); space.style.height = `${(state.displayRows.length-last)*ROW}px`; parts.push(space);
+        // Mark off-screen rows for delayed unloading instead of immediately destroying them.
+        let hasOffscreen = false;
+        for (const [key, entry] of rowPool.entries()) {
+            if (!visibleSet.has(key)) {
+                if (!entry.leftAt) entry.leftAt = now;
+                hasOffscreen = true;
+            }
         }
-        if (state.cursor) {
-            const full = state.items.length >= listWindowLimit;
-            parts.push(button(t(full ? '下一页' : '加载更多'), () => loadItems(false, full ? 'next' : undefined), 'more'));
+        if (rowPool.size > ROW_POOL_MAX) {
+            for (const [key, entry] of rowPool.entries()) {
+                if (rowPool.size <= ROW_POOL_MAX) break;
+                if (!visibleSet.has(key)) {
+                    releasePooledEntry(entry);
+                    rowPool.delete(key);
+                }
+            }
+        }
+        if (hasOffscreen) schedulePoolSweep();
+        if (state.displayRows.length > last) {
+            bottomSpacer.style.height = `${(state.displayRows.length - last) * ROW}px`;
+            parts.push(bottomSpacer);
+        }
+        if (!state.aiStage && state.cursor) {
+            parts.push(button(t(listRequest ? '正在加载更多…' : '滚动自动加载更多…'), () => loadItems(false), 'more'));
         }
         if (!parts.length) parts.push(state.library
             ? el('div', state.search ? t('没有匹配的素材') : t('将音频或文件夹拖到这里'), 'empty')
@@ -960,10 +1349,8 @@
             if (part === current) current = current.nextElementSibling;
             else box.insertBefore(part, current);
         }
-        while (nextRows.size > Math.max(128, count)) nextRows.delete(nextRows.keys().next().value);
-        rowNodes = nextRows;
         if (box.scrollTop !== offset) box.scrollTop = offset;
-        paintMiniPreviews(parts.flatMap(row => [...row.querySelectorAll('canvas.mini-preview')]));
+        paintMiniPreviews(canvasesToPaint);
         scheduleMiniPeaks();
     }
 
@@ -983,8 +1370,48 @@
         }
     }
 
-    function rememberPreview(cache, key, value, limit) {
-        if (cache.size >= limit && !cache.has(key)) cache.delete(cache.keys().next().value);
+    function releaseArtworkEntry(cover) {
+        if (!cover?.objectUrl) return;
+        if (cover.hash && artBlobByHash.has(cover.hash)) {
+            const shared = artBlobByHash.get(cover.hash);
+            shared.refs--;
+            if (shared.refs <= 0) {
+                artBlobByHash.delete(cover.hash);
+                if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+                    URL.revokeObjectURL(shared.url);
+                }
+            }
+            return;
+        }
+        if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+            URL.revokeObjectURL(cover.url);
+        }
+    }
+
+    function clearArtCache() {
+        artworkBatch?.abort();
+        artworkBatch = null;
+        for (const cover of artCache.values()) releaseArtworkEntry(cover);
+        artCache.clear();
+        for (const shared of artBlobByHash.values()) {
+            if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+                URL.revokeObjectURL(shared.url);
+            }
+        }
+        artBlobByHash.clear();
+    }
+
+    function rememberPreview(cache, key, value, limit, onEvict = null) {
+        if (cache.has(key)) {
+            const previous = cache.get(key);
+            cache.delete(key);
+            if (onEvict && previous && previous !== value) onEvict(previous);
+        } else if (cache.size >= limit) {
+            const oldestKey = cache.keys().next().value;
+            const oldest = cache.get(oldestKey);
+            cache.delete(oldestKey);
+            if (onEvict && oldest) onEvict(oldest);
+        }
         cache.set(key, value);
     }
 
@@ -994,6 +1421,10 @@
         cover.setAttribute('aria-hidden', 'true');
         cover.innerHTML = '<svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M3 8v4m3.5-6v8M10 3v14m3.5-11v8M17 8v4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
         previewItems.set(cover, item);
+        if (!item.missing) {
+            const key = previewKey(item);
+            if (artCache.has(key)) showArtwork(cover, artCache.get(key));
+        }
         return cover;
     }
 
@@ -1006,7 +1437,6 @@
 
     let miniFrame;
     let previewBatch;
-    let loadingArtwork = false;
     const failedPeaks = new Map();
     const failedArtwork = new Map();
 
@@ -1014,11 +1444,23 @@
         const box = isLibrary() ? $('rows')
             : !state.dockEditing && !$('bottomStage').classList.contains('dock-collapsed') ? $('miniRows') : null;
         if (!box) return [];
+        if (isLibrary()) {
+            const first = rowWindow?.first ?? 0;
+            const last = rowWindow?.last ?? 0;
+            const previews = [];
+            for (let idx = first; idx < last; idx++) {
+                const entry = rowPool.get(state.displayRows[idx]);
+                if (!entry) continue;
+                if (entry.canvas) previews.push(entry.canvas);
+                if (entry.cover) previews.push(entry.cover);
+            }
+            return previews;
+        }
         const bounds = box.getBoundingClientRect();
         if (!bounds.width || !bounds.height) return [];
         const previews = [];
         for (const row of box.children) {
-            if (!row.matches('.row,.mini-row')) continue;
+            if (!row.matches('.mini-row')) continue;
             const rect = row.getBoundingClientRect();
             if (rect.bottom > bounds.top && rect.top < bounds.bottom && rect.right > bounds.left && rect.left < bounds.right) {
                 previews.push(...row.querySelectorAll('.mini-preview,.asset-cover'));
@@ -1027,29 +1469,56 @@
         return previews;
     }
 
-    async function loadArtwork(item) {
-        const response = await api.fetch(fileRoute(item.id, 'artwork'));
+    async function loadArtwork(item, signal) {
+        const response = await api.fetch(fileRoute(item.id, 'artwork'), signal ? { signal } : undefined);
         if (response.status === 204) return null;
         if (!response.ok) throw new Error('封面暂时无法读取');
         const info = JSON.parse(response.headers.get('X-SoundBot-Artwork') || '{}');
+        const hash = response.headers.get('X-SoundBot-Artwork-Hash') || null;
+        if (hash && artBlobByHash.has(hash)) {
+            const shared = artBlobByHash.get(hash);
+            shared.refs++;
+            // Drain body cleanly to reuse HTTP keep-alive connection.
+            await response.arrayBuffer().catch(() => {});
+            return { format: 'PNG', ...info, url: shared.url, hash, objectUrl: true };
+        }
         const blob = await response.blob();
         const formats = { 'image/png': 'PNG', 'image/jpeg': 'JPEG', 'image/webp': 'WEBP', 'image/gif': 'GIF', 'image/bmp': 'BMP' };
         if (!formats[blob.type] || blob.size > 1024 * 1024) throw new Error('无法显示封面');
+        if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+            if (hash && artBlobByHash.has(hash)) {
+                const shared = artBlobByHash.get(hash);
+                shared.refs++;
+                return { format: formats[blob.type], ...info, url: shared.url, hash, objectUrl: true };
+            }
+            const url = URL.createObjectURL(blob);
+            if (hash) artBlobByHash.set(hash, { url, refs: 1 });
+            return { format: formats[blob.type], ...info, url, hash, objectUrl: true };
+        }
         return new Promise((resolve, reject) => {
             const reader = new FileReader();
-            reader.onload = () => resolve({ format: formats[blob.type], ...info, url: reader.result });
+            reader.onload = () => resolve({ format: formats[blob.type], ...info, url: reader.result, hash, objectUrl: false });
             reader.onerror = () => reject(reader.error);
             reader.readAsDataURL(blob);
         });
     }
 
-    function requestArtwork(item) {
+    function requestArtwork(item, signal) {
         const key = previewKey(item);
-        if (artCache.has(key)) return Promise.resolve(artCache.get(key));
+        if (artCache.has(key)) {
+            const hit = artCache.get(key);
+            artCache.delete(key);
+            artCache.set(key, hit);
+            return Promise.resolve(hit);
+        }
         if (artworkRequests.has(key)) return artworkRequests.get(key);
         const library = state.library.id;
-        const request = loadArtwork(item).then(cover => {
-            if (library === state.library?.id) rememberPreview(artCache, key, cover, 48);
+        const request = loadArtwork(item, signal).then(cover => {
+            if (library === state.library?.id) {
+                rememberPreview(artCache, key, cover, artCacheLimit, releaseArtworkEntry);
+            } else {
+                releaseArtworkEntry(cover);
+            }
             return cover;
         }).finally(() => artworkRequests.delete(key));
         artworkRequests.set(key, request);
@@ -1066,6 +1535,7 @@
         if (node.querySelector('img')) return;
         const img = el('img');
         img.alt = '';
+        img.decoding = 'async';
         img.onload = () => {
             node.classList.remove('pending');
             if (metadata && node.isConnected) {
@@ -1092,9 +1562,12 @@
             miniFrame = null;
             const library = state.library?.id;
             if (!library) return;
+            const now = Date.now();
             const waves = new Map();
             const covers = new Map();
             const waveColor = color('--tx2');
+
+            // Priority 1: Paint/queue currently mounted visible rows immediately (zero layout thrash).
             for (const node of visiblePreviews()) {
                 const item = previewItems.get(node);
                 if (!item || item.missing) continue;
@@ -1107,17 +1580,41 @@
                             miniPeaks.delete(key);
                             miniPeaks.set(key, peaks);
                         }
+                    } else if (now - (failedPeaks.get(key) || 0) > 20000) {
+                        waves.set(key, item);
                     }
-                    else if (Date.now() - (failedPeaks.get(key) || 0) > 20000) waves.set(key, item);
-                } else if (artCache.has(key)) showArtwork(node, artCache.get(key));
-                else if (Date.now() - (failedArtwork.get(key) || 0) > 20000) covers.set(key, item);
+                } else if (artCache.has(key)) {
+                    showArtwork(node, artCache.get(key));
+                } else if (now - (failedArtwork.get(key) || 0) > 20000) {
+                    covers.set(key, item);
+                }
+            }
+
+            // Priority 2: Proactively preload waveforms & cover art for upcoming + nearby rows
+            // in the scroll buffer so assets are ready BEFORE scrolling into view.
+            if (isLibrary() && state.displayRows.length && rowWindow) {
+                const total = state.displayRows.length;
+                const aheadEnd = Math.min(total, rowWindow.last + PRELOAD_AHEAD_ROWS);
+                const behindStart = Math.max(0, rowWindow.first - PRELOAD_BEHIND_ROWS);
+                const queuePreload = item => {
+                    if (!item || item.folder || item.missing) return;
+                    const key = previewKey(item);
+                    if (!miniPeaks.has(key) && !peakCache.has(key) && now - (failedPeaks.get(key) || 0) > 20000) {
+                        waves.set(key, item);
+                    }
+                    if (!artCache.has(key) && !artworkRequests.has(key) && now - (failedArtwork.get(key) || 0) > 20000) {
+                        covers.set(key, item);
+                    }
+                };
+                for (let idx = rowWindow.last; idx < aheadEnd; idx++) queuePreload(state.displayRows[idx]);
+                for (let idx = rowWindow.first - 1; idx >= behindStart; idx--) queuePreload(state.displayRows[idx]);
             }
 
             if (!previewBatch && waves.size) {
                 const request = previewBatch = new AbortController();
                 const cached = [...waves].filter(([, item]) => item.waveform_fingerprint);
                 const cachedOnly = cached.length > 0;
-                const waveBatch = cachedOnly ? cached.slice(0, 32) : [...waves].slice(0, 2);
+                const waveBatch = cachedOnly ? cached.slice(0, 64) : [...waves].slice(0, 8);
                 api.post('/api/v1/waveforms/batch', {
                     project_id: library, points: 256, cached_only: cachedOnly,
                     file_ids: waveBatch.map(([, item]) => item.id)
@@ -1127,20 +1624,42 @@
                     for (const [key, item] of waveBatch) {
                         const entry = byId.get(item.id);
                         if (entry?.ok && (!item.source_fingerprint || entry.source_fingerprint === item.source_fingerprint)) {
-                            rememberPreview(miniPeaks, key, Float32Array.from(entry.peaks), miniLimit);
+                            const peaks = Float32Array.from(entry.peaks);
+                            const channelPeaks = Array.isArray(entry.channel_peaks) && entry.channel_peaks.length >= 2
+                                ? entry.channel_peaks.map(ch => Float32Array.from(ch)) : null;
+                            rememberPreview(miniPeaks, key, { peaks, channelPeaks }, miniLimit);
+                            item.waveform_fingerprint = entry.source_fingerprint || item.waveform_fingerprint;
                         } else if (cachedOnly && entry?.error?.code === 'waveform_not_cached') {
                             item.waveform_fingerprint = null;
                         } else rememberPreview(failedPeaks, key, Date.now(), 256);
                     }
                 }).catch(() => {
                     if (!request.signal.aborted) waveBatch.forEach(([key]) => rememberPreview(failedPeaks, key, Date.now(), 256));
-                }).finally(() => { previewBatch = null; scheduleMiniPeaks(); });
+                }).finally(() => {
+                    if (previewBatch === request) previewBatch = null;
+                    scheduleMiniPeaks();
+                });
             }
-            if (!loadingArtwork && covers.size) {
-                loadingArtwork = true;
-                const [key, item] = covers.entries().next().value;
-                requestArtwork(item).catch(() => rememberPreview(failedArtwork, key, Date.now(), 256))
-                    .finally(() => { loadingArtwork = false; scheduleMiniPeaks(); });
+
+            if (activeArtworkLoads < MAX_CONCURRENT_ARTWORK && covers.size) {
+                const batch = artworkBatch ||= new AbortController();
+                for (const [key, item] of covers) {
+                    if (activeArtworkLoads >= MAX_CONCURRENT_ARTWORK) break;
+                    if (artworkRequests.has(key)) continue;
+                    activeArtworkLoads++;
+                    requestArtwork(item, batch.signal).then(cover => {
+                        if (batch.signal.aborted) return;
+                        const entry = rowPool.get(item);
+                        if (entry?.cover) showArtwork(entry.cover, cover);
+                    }).catch(error => {
+                        if (error?.name !== 'AbortError' && !batch.signal.aborted) {
+                            rememberPreview(failedArtwork, key, Date.now(), 256);
+                        }
+                    }).finally(() => {
+                        activeArtworkLoads--;
+                        if (!batch.signal.aborted) scheduleMiniPeaks();
+                    });
+                }
             }
         });
     }
@@ -1150,8 +1669,7 @@
         renderFrame = requestAnimationFrame(() => {
             renderFrame = null;
             renderRows(true);
-            const box = $('rows');
-            if (box.scrollHeight - box.scrollTop - box.clientHeight < ROW * 4) attempt(() => loadItems());
+            maybePrefetchAhead();
         });
     };
 
@@ -1163,6 +1681,7 @@
             Boolean(filter.group) && row.dataset.group === filter.group));
         updateTagSelection();
         renderFilterSummary();
+        emitWorkspaceChange();
     }
 
     async function setFilter(filter) {
@@ -1200,6 +1719,13 @@
             delete next[key];
             return setFilter(next);
         };
+        if (state.aiStage) {
+            addChip(t('AI 精选'), state.aiStage.note || state.aiStage.clientName || t('精选结果'), () => {
+                state.aiStage = null;
+                renderFilterSummary();
+                return loadItems(true);
+            }, state.aiStage.note || t('恢复全部检索视图'));
+        }
         for (const [type, value] of Object.entries(state.filter)) {
             if (type === 'folder') {
                 const name = String(value).split(/[/\\]/).filter(Boolean).at(-1) || String(value);
@@ -1325,7 +1851,8 @@
 
     function tagEntry(type, record) {
         const name = type === 'filename_category' ? filenameCategoryLabel(record.name) : record.name;
-        const entry = button(null, () => setFilter({ [type]: record.name }), 'tree-row tag-entry');
+        const entry = button(null, () => (state.filter[type] === record.name
+            ? setFilter({}) : setFilter({ [type]: record.name })), 'tree-row tag-entry');
         entry.title = name;
         entry.dataset.tagType = type;
         entry.dataset.tagName = record.name;
@@ -1483,6 +2010,33 @@
         }
     }
 
+    function toggleFolderFilter(path) {
+        const current = state.filter.folder ? folderKey(state.filter.folder) : null;
+        return current === folderKey(path) ? setFilter({}) : setFilter({ folder: path });
+    }
+
+    function folderSearchNode(item) {
+        const pathKey = folderKey(item.path);
+        const line = el('div', null, 'tree-row');
+        line.dataset.folder = item.path;
+        const selected = state.filter.folder ? folderKey(state.filter.folder) : null;
+        line.classList.toggle('sel', selected === pathKey);
+        const parts = item.path.split(/[/\\]/).filter(Boolean);
+        const name = parts.at(-1) || item.path;
+        const parent = parts.length > 1 ? parts.slice(-3, -1).join(' / ') : '';
+        const title = button(null, () => toggleFolderFilter(item.path), 'tree-search-item');
+        const head = el('div', null, 'tree-search-head');
+        head.append(el('span', name, 'tree-name'), el('span', item.count == null ? '' : number(item.count), 'tree-count'));
+        title.append(head);
+        if (parent) title.append(el('span', parent, 'tree-search-path'));
+        title.title = item.path;
+        title.setAttribute('aria-haspopup', 'menu');
+        title.setAttribute('aria-expanded', 'false');
+        bindTreeMenu(line, title, event => openFolderMenu(item, null, title, event));
+        line.append(title);
+        return line;
+    }
+
     async function renderTree() {
         treeView = state.view;
         renderViewTabs();
@@ -1490,40 +2044,58 @@
         const generation = ++directoryRevision;
         const library = state.library?.id;
         const box = $('tree');
+        const searchWrap = $('treeSearchWrap');
         if (!library) {
             $('treeLabel').hidden = true;
+            if (searchWrap) searchWrap.hidden = true;
             box.replaceChildren();
             return;
         }
-        box.replaceChildren(button(t(state.view === 'fav' ? '全部收藏' : '全部素材'), () => setFilter({}), 'view-item tree-command'));
         const section = $('treeLabel');
         const label = { folder: '来源目录' }[state.view];
         section.hidden = !label;
         section.textContent = label ? t(label) : '';
+        if (searchWrap) searchWrap.hidden = state.view !== 'folder';
         if (state.view === 'folder') {
-            const folders = await api.get(route('/catalog/folders', library));
+            box.replaceChildren();
+            const query = folderSearchQuery.trim();
+            const endpoint = query
+                ? route(`/catalog/folders?${new URLSearchParams({ q: query })}`, library)
+                : route('/catalog/folders', library);
+            const folders = await api.get(endpoint);
             if (generation !== directoryRevision) return;
-            for (const entry of folders) {
-                if (!isHiddenFolder(entry.path, null)) box.append(folderNode(entry));
-            }
-        } else if (state.view !== 'fav') {
-            const facets = await api.get(route('/catalog/facets', library));
-            if (generation !== directoryRevision) return;
-            state.facets = facets;
-            renderFilterSummary();
-            if (state.view === 'tag') {
-                const tagSections = el('div', null, 'tag-sections');
-                tagSections.id = 'tagSections';
-                box.append(tagSections);
-                renderTagSections();
+            const visible = folders.filter(entry => !isHiddenFolder(entry.path, null));
+            if (query) {
+                if (!visible.length) {
+                    box.append(el('div', t('未找到匹配文件夹'), 'tree-empty'));
+                } else {
+                    for (const entry of visible) box.append(folderSearchNode(entry));
+                }
             } else {
-                box.append(button(t('新建分组…'), createGroup, 'view-item tree-command'));
-                for (const group of facets.groups) {
-                    const entry = button(group.name, () => setFilter({ group: group.id }), 'view-item');
-                    entry.dataset.group = group.id;
-                    entry.classList.toggle('sel', state.filter.group === group.id);
-                    entry.title = group.name;
-                    box.append(entry);
+                for (const entry of visible) box.append(folderNode(entry));
+            }
+        } else {
+            box.replaceChildren();
+            if (state.view !== 'fav') {
+                const facets = await api.get(route('/catalog/facets', library));
+                if (generation !== directoryRevision) return;
+                state.facets = facets;
+                renderFilterSummary();
+                if (state.view === 'tag') {
+                    const tagSections = el('div', null, 'tag-sections');
+                    tagSections.id = 'tagSections';
+                    box.append(tagSections);
+                    renderTagSections();
+                } else {
+                    box.append(button(t('新建分组…'), createGroup, 'view-item tree-command'));
+                    for (const group of facets.groups) {
+                        const entry = button(group.name, () => (state.filter.group === group.id
+                            ? setFilter({}) : setFilter({ group: group.id })), 'view-item');
+                        entry.dataset.group = group.id;
+                        entry.classList.toggle('sel', state.filter.group === group.id);
+                        entry.title = group.name;
+                        box.append(entry);
+                    }
                 }
             }
         }
@@ -1573,7 +2145,7 @@
         expand.setAttribute('aria-expanded', 'false');
         expand.setAttribute('aria-label', t('展开目录'));
         const name = item.path.split(/[/\\]/).filter(Boolean).at(-1) || item.path;
-        const title = button(null, () => setFilter({ folder: item.path }), 'tree-label');
+        const title = button(null, () => toggleFolderFilter(item.path), 'tree-label');
         title.append(el('span', name, 'tree-name'), el('span', item.count == null ? '' : number(item.count), 'tree-count'));
         title.title = item.path;
         title.setAttribute('aria-haspopup', 'menu');
@@ -2298,14 +2870,14 @@
     }
 
     function labelInspector() {
-        $('tabDetail').textContent = isLibrary() ? t('详情') : t('中间件详情');
+        $('tabDetail').textContent = isLibrary() ? t('详情') : t('工作台详情');
         $('tabVst').textContent = isLibrary() ? 'VST' : t('VST 效果');
         for (const tab of document.querySelectorAll('.insp-tab')) tab.title = tab.textContent;
     }
 
     async function switchWorkspace(which) {
         if (state.workspace === which) return;
-        if (timeline()?.isBusy()) return say(t('中间件工作台正在处理当前操作'));
+        if (timeline()?.isBusy()) return say(t('工作台正在处理当前操作'));
         assistantRequest?.abort();
         clearTimeout(searchTimer);
         previewRevision++;
@@ -2318,19 +2890,19 @@
         }
         peakRequest?.abort();
         previewBatch?.abort();
+        artworkBatch?.abort();
+        artworkBatch = null;
         listRequest?.abort();
         playback.stop();
         state.selected = state.range = state.waveform = renderedWave = null;
         state.workspace = which;
         $('mainWorkspace').classList.toggle('wwise', !isLibrary());
         $('bottomStage').classList.toggle('wwise', !isLibrary());
-        syncBottomStage();
         $('importWrap').classList.toggle('hidden', !isLibrary());
         $('wwiseObjectInfo').classList.toggle('hidden', isLibrary());
         $('wwiseActions').classList.toggle('hidden', isLibrary());
         $('assetActions').classList.toggle('hidden', !isLibrary());
         $('fileLoudness').classList.toggle('hidden', !isLibrary());
-        fx()?.resetLoudness();
         for (const id of ['tabAi', 'tabGroups']) $(id).classList.toggle('hidden', !isLibrary());
         labelInspector();
         showInspector(isLibrary() ? libraryPanel : wwisePanel);
@@ -2340,18 +2912,23 @@
         });
         $('searchInput').value = isLibrary() ? state.search : $('wwiseFilter').value;
         $('searchInput').placeholder = t(isLibrary() ? '搜索音效、标签、UCS…' : '筛选工程素材…');
+        syncBottomStage();
+        fx()?.resetLoudness();
+        syncTransport();
         if (isLibrary()) {
             timeline()?.hideDock();
             const item = libraryEditor;
             libraryEditor = null;
-            attempt(() => select(item));
+            if (item) attempt(() => select(item));
             if (listQueryKey !== catalogKey()) await Promise.all([loadItems(true), renderTree()]);
             else if (treeView !== state.view) await renderTree();
+            else scheduleMiniPeaks();
         } else {
             state.position = timelinePosition;
-            await timeline()?.show();
+            // Let the switched layout paint on the very first frame before hydrating the dock.
+            await new Promise(resolve => requestAnimationFrame(resolve));
+            if (state.workspace === 'wwise') await timeline()?.show();
         }
-        syncTransport();
     }
 
     function showLibraryEffects() {
@@ -2391,12 +2968,28 @@
         if (state.library?.id !== library.id) return;
         await switchWorkspace('library');
         if (state.workspace !== 'library') return;
+        const autoplay = Boolean(item.autoplay);
         if (item.audio) {
-            await select({ ...item.audio, id: `automation:${item.result_id}`, automation_result: item.result_id, format: 'wav' });
+            await select({ ...item.audio, id: `automation:${item.result_id}`, automation_result: item.result_id, format: 'wav' }, autoplay);
+        } else if (Array.isArray(item.assets) && item.assets.length) {
+            state.aiStage = { note: item.note || '', clientName: item.client_name || 'MCP', items: item.assets };
+            state.items = item.assets;
+            state.displayRows = item.assets;
+            state.cursor = null;
+            state.total = item.assets.length;
+            clearRowPool();
+            $('rows').scrollTop = 0;
+            renderFilterSummary();
+            renderRows(false);
+            const focusItem = (item.asset_id && item.assets.find(a => a.id === item.asset_id)) || item.assets[0];
+            if (focusItem) await select(focusItem, autoplay);
         } else if (item.asset_id) {
+            state.aiStage = null;
             await locateLibraryItem(item.asset_id);
+            if (autoplay && state.selected) attempt(playLibrary);
         } else {
-            const query = item.query;
+            state.aiStage = null;
+            const query = item.query || {};
             state.search = query.query || '';
             $('searchInput').value = state.search;
             $('queryEcho').textContent = '';
@@ -2625,9 +3218,11 @@
         const bubble = el('div', null, 'ai-msg bot');
         setText(bubble, () => t('正在检索…'));
         messages.append(el('div', message, 'ai-msg user'), bubble);
+        while (messages.childElementCount > 80) messages.firstElementChild?.remove();
         messages.scrollTop = messages.scrollHeight;
         const current = () => !request.signal.aborted && state.library?.id === library && isLibrary();
-        const showResults = async text => {
+        const lockedFolder = window.SoundBotAutomation?.scopedFolder?.() || null;
+        const showResults = async (text, folder = lockedFolder) => {
             if (!current()) return;
             const query = Array.from(text.trim()).slice(0, 300).join('');
             const viewChanged = state.view !== 'folder';
@@ -2635,7 +3230,8 @@
             state.search = $('searchInput').value = query;
             state.view = 'folder';
             for (const id of ['filterFormat', 'filterChannels', 'filterDuration']) $(id).value = '';
-            const listing = setFilter({});
+            const nextFilter = folder ? { folder } : {};
+            const listing = setFilter(nextFilter);
             const key = catalogKey();
             await Promise.all([listing, viewChanged && renderTree()]);
             if (!current()) return;
@@ -2651,13 +3247,16 @@
             try {
                 await desktop.aiConfig.prepareChat();
             } catch {
-                await showResults(message);
+                await showResults(message, lockedFolder);
                 return;
             }
             if (!current()) return;
             const response = await api.fetch('/api/v1/ai/chat', {
                 method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: request.signal,
-                body: JSON.stringify({ message, project_id: library, locale: i18n.language, catalog_view: true })
+                body: JSON.stringify({
+                    message, project_id: library, locale: i18n.language, catalog_view: true,
+                    ...(lockedFolder ? { folder: lockedFolder } : {})
+                })
             });
             if (!response.ok) throw new Error('助手请求失败');
             reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -2675,7 +3274,7 @@
                     if (data === '[DONE]') break;
                     const event = JSON.parse(data);
                     if (event.type === 'catalog_query' && event.project_id === library) {
-                        await showResults(event.query);
+                        await showResults(event.query, event.folder ?? lockedFolder);
                         return;
                     }
                     if (event.type === 'chat' && current()) {
@@ -2762,7 +3361,7 @@
         labelInspector();
         syncBottomStage();
         const searchInput = $('searchInput');
-        const updateSearch = (delay = 170, force = false) => {
+        const updateSearch = (delay = 90, force = false) => {
             clearTimeout(searchTimer);
             if (!isLibrary()) {
                 const filter = $('wwiseFilter');
@@ -2780,6 +3379,9 @@
             }
             assistantRequest?.abort();
             listRequest?.abort();
+            previewBatch?.abort();
+            artworkBatch?.abort();
+            artworkBatch = null;
             searchTimer = setTimeout(() => attempt(() => loadItems(true)), delay);
         };
         searchInput.oninput = event => { if (!event.isComposing) updateSearch(); };
@@ -2803,6 +3405,28 @@
                 await Promise.all([setFilter({}), renderTree()]);
             });
         });
+        const treeSearch = $('treeSearch');
+        if (treeSearch) {
+            const applyFolderSearch = (delay = 120) => {
+                clearTimeout(folderSearchTimer);
+                folderSearchTimer = setTimeout(() => {
+                    folderSearchTimer = null;
+                    folderSearchQuery = treeSearch.value;
+                    if (state.view === 'folder') attempt(renderTree);
+                }, delay);
+            };
+            treeSearch.oninput = () => applyFolderSearch(120);
+            treeSearch.onsearch = () => applyFolderSearch(0);
+            treeSearch.onkeydown = event => {
+                if (event.key === 'Escape' && treeSearch.value) {
+                    event.stopPropagation();
+                    treeSearch.value = '';
+                    applyFolderSearch(0);
+                } else if (event.key === 'Enter' && !event.isComposing) {
+                    applyFolderSearch(0);
+                }
+            };
+        }
         document.querySelectorAll('[data-sort]').forEach(node => {
             node.onclick = () => attempt(async () => {
                 const sort = node.dataset.sort;
@@ -2937,7 +3561,7 @@
             return option;
         }));
         $('languageSelect').value = i18n.language;
-        desktop.setLanguage(i18n.language);
+        if (localStorage.getItem('soundbot_language')) desktop.setLanguage(i18n.language);
         $('languageSelect').onchange = event => i18n.setLanguage(event.target.value);
         window.addEventListener('soundbot-language', () => {
             renderJobTray();
@@ -2950,7 +3574,9 @@
             $('editorSourceBadge').textContent = libraryName(state.library);
             renderSortControls();
             renderFilterSummary();
-            $('sampleRateInfo').textContent = state.selected?.sample_rate ? `${number(state.selected.sample_rate)} Hz` : '';
+            $('sampleRateInfo').textContent = state.selected?.sample_rate
+                ? `${number(state.selected.sample_rate)} Hz · ${state.selected.channels === 1 ? 'Mono' : state.selected.channels ? `${state.selected.channels}ch` : ''}`.replace(/ · $/, '')
+                : '';
             updateDragHandle();
             showRange();
             labelInspector();
@@ -3033,7 +3659,7 @@
     window.SoundBotWorkspace = { $, state, api, desktop, playback, route, say, fmt, attempt, el, button, modal,
         confirm, syncTransport, stop, togglePlay, refreshAudition, switchWorkspace, select, locateLibraryItem, openDockEditor, closeDockEditor,
         editorClip, miniCanvas, assetCover, scheduleMiniPeaks, cachedPeaks, switchLibrary, showAutomationPresentation,
-        catalogKey, browseCatalog, setFilter, libraryName, folderKey, filenameCategoryLabel,
+        catalogKey, browseCatalog, setFilter, loadItems, renderTree, loadLibraries, libraryName, folderKey, filenameCategoryLabel,
         bindAudioDrag, wholeDrag,
         get draggingAudio() { return Boolean(clipDrag); } };
     document.addEventListener('DOMContentLoaded', () => attempt(async () => {
@@ -3048,9 +3674,16 @@
         await loadLibraries(localStorage.getItem('soundbot-library') || 'default');
         window.dispatchEvent(new Event('soundbot-ready'));
         attempt(askAboutDawDirectory);
-        setInterval(() => {
+        const meterTimer = setInterval(() => {
+            if (document.hidden && !playback.active) return;
             if (playback.active) syncTransport();
             fx()?.meters(playback.levels());
         }, 45);
+        window.addEventListener('beforeunload', () => {
+            clearInterval(meterTimer);
+            clearRowPool();
+            clearArtCache();
+            waveform.invalidate($('wave'));
+        });
     }));
 })();

@@ -115,6 +115,7 @@ class SoundBotLoudnessMeter extends AudioWorkletProcessor {
         this.range.reset();
         this.index = this.count = this.energy = this.samples = this.shortPower = 0;
         this.peakIndex = this.maximum = this.overload = this.channels = 0;
+        this.channelMax = [0, 0];
         this.momentary = this.lastMomentary = null;
         this.active = true;
     }
@@ -139,16 +140,27 @@ class SoundBotLoudnessMeter extends AudioWorkletProcessor {
             peak = Math.max(peak, Math.abs(interpolated));
         }
         this.maximum = Math.max(this.maximum, peak);
+        if (channel < this.channelMax.length) {
+            this.channelMax[channel] = Math.max(this.channelMax[channel], peak);
+        }
         if (peak >= 1 || samplePeak >= fullScalePCM16) this.overload |= 1 << channel;
     }
 
     publish(final = false) {
+        const count = this.channels === 1 ? 1 : 2;
+        const channelTruePeaks = [];
+        for (let ch = 0; ch < count; ch++) {
+            const val = this.channelMax[ch];
+            channelTruePeaks.push(val > 0 ? 20 * Math.log10(val) : null);
+        }
         this.port.postMessage({
             epoch: this.epoch,
+            channels: this.channels || 0,
             momentary: final ? this.lastMomentary : this.momentary,
             integrated: this.integrated.gated(false),
             range: this.range.gated(true),
             truePeak: this.maximum > 0 ? 20 * Math.log10(this.maximum) : null,
+            channelTruePeaks,
             overload: this.channels === 1 && this.overload ? 3 : this.overload
         });
         this.overload = 0;

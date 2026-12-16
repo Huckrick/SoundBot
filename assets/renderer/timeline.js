@@ -6,7 +6,7 @@
     const fx = window.SoundBotEffects;
     const { t, number, describeError, setText } = window.SoundBotI18n;
     const hosts = Object.freeze({ wwise: 'Wwise', audiomesh: 'AudioMesh', fmod: 'FMOD Studio', cri: 'CRI Atom Craft' });
-    const rawSavedHost = localStorage.getItem('soundbot-middleware-host');
+    const rawSavedHost = localStorage.getItem('soundbot-workbench-host');
     const savedHost = rawSavedHost === 'audivren' ? 'audiomesh' : rawSavedHost;
     let host = Object.hasOwn(hosts, savedHost) ? savedHost : 'wwise';
     let connection;
@@ -46,6 +46,15 @@
     const filteredExpansion = new Map();
     let previewGeneration = 0;
     let renderedMix;
+    const clipRepainters = [];
+    let clipRepaintFrame = null;
+    function scheduleClipRepaint() {
+        if (clipRepaintFrame != null || !clipRepainters.length) return;
+        clipRepaintFrame = requestAnimationFrame(() => {
+            clipRepaintFrame = null;
+            for (const repaint of clipRepainters) repaint();
+        });
+    }
     const minClip = 0.01;
     const limit = (value, lo, hi) => Math.max(lo, Math.min(hi, value));
     const startAt = time => Math.max(0, snap ? Math.round(time / grid) * grid : time);
@@ -60,9 +69,10 @@
     const active = () => tracks.find(track => track.id === selectedTrack);
     const countClips = () => tracks.reduce((count, track) => count + track.clips.length, 0);
     const hasLibraryClips = () => Boolean(pendingClips.length || tracks.some(track => track.clips.some(clip => clip.file_id)));
-    const newAssetDraft = () => target?.delivery === 'audiomesh_new';
-    const projectSources = () => (connection?.sources || []).filter(item => host !== 'audiomesh' || !item.new);
-    const newAssetDestinations = () => host === 'audiomesh' ? (connection?.sources || []).filter(item => item.new) : [];
+    const newAssetDraft = () => target?.delivery === 'audiomesh_new' || target?.delivery === 'wwise_new';
+    const projectSources = () => (connection?.sources || []).filter(item => !item.new);
+    const newAssetDestinations = () => (host === 'audiomesh' || host === 'wwise')
+        ? (connection?.sources || []).filter(item => item.new) : [];
     const readyWorkUnit = () => {
         const destinations = newAssetDestinations();
         if (!destinations.length) return null;
@@ -79,9 +89,11 @@
         if (readOnly) reason = t('Studio 当前为只读权限，请在 Studio 的「自动化与 AAPI」中允许写入后刷新');
         else if (!target) reason = '';
         else if (!audible) reason = t(newAssetDraft() ? '请从下方音效库点击「＋」或拖入音频片段' : '编辑或添加片段后点击交付');
-        else if (missingUnit) reason = t('请在左侧选择一个目标工作单元');
+        else if (missingUnit) reason = t(host === 'wwise' ? '请在左侧选择一个目标容器或工作单元' : '请在左侧选择一个目标工作单元');
         else if (!dirty) reason = t('编辑或添加片段后点击交付');
-        else if (newAssetDraft()) reason = t('就绪 · 点击「交付新素材」即可导入到 AudioMesh');
+        else if (newAssetDraft()) reason = t(host === 'wwise'
+            ? '就绪 · 点击「导入新音频到 Wwise」即可创建 Sound SFX'
+            : '就绪 · 点击「交付新素材」即可导入到 AudioMesh');
         return { ready, reason, audible, missingUnit, readOnly };
     }
 
@@ -93,7 +105,11 @@
         const readiness = deliverReadiness();
         const aapi = host === 'audiomesh';
         const local = host !== 'wwise';
-        const deliverText = t(aapi ? (newAssetDraft() ? '交付新素材' : '交付到 AudioMesh') : local ? '渲染新 WAV' : '渲染并导回 Wwise');
+        const deliverText = t(aapi
+            ? (newAssetDraft() ? '交付新素材' : '交付到 AudioMesh')
+            : host === 'wwise'
+                ? (newAssetDraft() ? '导入新音频到 Wwise' : '渲染并导回 Wwise')
+                : '渲染新 WAV');
         const btn = $('btnExportWwise');
         if (btn) {
             btn.textContent = deliverText;
@@ -137,6 +153,7 @@
         previewGeneration++;
         renderedMix = null;
         $('dawRendered').classList.add('hidden');
+        waveform?.invalidate?.($('dawRenderedWave'));
         stop(reset);
     }
 
@@ -248,18 +265,18 @@
             const title = metadata?.unassigned ? t('未归类对象') : metadata?.name || label;
             treeLabel(node, item?.name || title, item ? item.type || 'AudioFileSource' : metadata?.type,
                 item?.color || metadata?.color);
+            const unitDestination = !item && (host === 'audiomesh' || host === 'wwise') && metadata?.id
+                ? newAssetDestinations().find(dest => dest.id === `new:${metadata.id}`) : null;
             if (item) {
                 node.setAttribute('aria-selected', String(source?.id === item.id));
                 node.classList.toggle('sel', source?.id === item.id);
-            } else if (host === 'audiomesh' && metadata?.type === 'WorkUnit' && metadata?.id) {
-                const isDraftTarget = newAssetDraft() && source?.workUnitId === metadata.id;
+            } else if (unitDestination) {
+                const isDraftTarget = newAssetDraft() && source?.id === unitDestination.id;
                 node.classList.toggle('draft-target', isDraftTarget);
                 node.setAttribute('aria-selected', String(isDraftTarget));
             }
             node.title = path;
             node.onfocus = () => { treeFocus = index; };
-            const unitDestination = !item && host === 'audiomesh' && metadata?.type === 'WorkUnit' && metadata?.id
-                ? newAssetDestinations().find(dest => dest.id === `new:${metadata.id}`) : null;
             node.onclick = () => {
                 treeFocus = index;
                 if (item) attempt(() => choose(item));
@@ -280,12 +297,13 @@
             };
             if (unitDestination) {
                 const rowWrap = el('div', null, 'wwise-row');
+                const addLabel = t(host === 'wwise' ? '在此节点新增音频' : '在此工作单元新建素材');
                 const quickNew = button('＋', () => {
                     activeWorkUnitId = unitDestination.id;
                     return choose(unitDestination);
                 }, 'wwise-node-add');
-                quickNew.title = t('在此工作单元新建素材');
-                quickNew.setAttribute('aria-label', `${t('在此工作单元新建素材')} · ${title}`);
+                quickNew.title = addLabel;
+                quickNew.setAttribute('aria-label', `${addLabel} · ${title}`);
                 rowWrap.append(node, quickNew);
                 fragment.append(rowWrap);
             } else {
@@ -353,10 +371,10 @@
         if (treeRows.length) {
             root.scrollTop = Math.min(root.scrollTop, Math.max(0, treeRows.length * treeRowHeight - root.clientHeight));
             drawTree();
-        } else if (connection && host === 'audiomesh' && newAssetDestinations().length) {
+        } else if (connection && (host === 'audiomesh' || host === 'wwise') && newAssetDestinations().length) {
             const dest = newAssetDestinations()[0];
             const wrap = el('div', null, 'wwise-tree-note');
-            const action = button(`＋ ${t('新建素材')}`, () => choose(dest), 'ghost-btn');
+            const action = button(`＋ ${t(host === 'wwise' ? '新增音频' : '新建素材')}`, () => choose(dest), 'ghost-btn');
             action.disabled = busy;
             wrap.append(action);
             root.replaceChildren(wrap);
@@ -443,7 +461,7 @@
         $('waapiSettings').classList.toggle('hidden', local);
         const aapi = host === 'audiomesh';
         $('aapiConnection').classList.toggle('hidden', !aapi || !!connection);
-        $('aapiDelivery').classList.toggle('hidden', !aapi || !newAssetDraft());
+        $('aapiDelivery').classList.toggle('hidden', !newAssetDraft());
         $('btnChooseHostProject').classList.toggle('hidden', !local || aapi);
         $('btnChooseHostProject').disabled = busy;
         $('btnConnectInline').disabled = $('btnWwiseConnect').disabled = busy;
@@ -459,15 +477,15 @@
         $('middlewareSetupHint').textContent = t(aapi ? 'SoundBot 会自动连接同一账户下运行的 Studio。可在 Studio 的「自动化与 AAPI」中查看接入请求。' : local
             ? '选择工程文件及宿主设置中实际使用的素材目录。'
             : '在 Wwise 中开启本机 WAAPI，并打开要编辑的工程。');
-        $('middlewareDeliveryMode').textContent = t(aapi ? '导入新素材或替换现有源' : local ? '渲染为新 WAV，交由宿主导入' : '多轨混音 → 替换源 WAV · 保留 Sound SFX 与引用');
-        $('middlewareRecoveryPolicy').textContent = t(aapi ? '在 Studio 撤销或保存交付' : local ? '原始素材和工程文件保持不变' : '先备份原文件 · 不直接改 .wem');
+        $('middlewareDeliveryMode').textContent = t(aapi ? '导入新素材或替换现有源' : local ? '渲染为新 WAV，交由宿主导入' : '新增 Sound SFX 或替换源 WAV · 保留对象与引用');
+        $('middlewareRecoveryPolicy').textContent = t(aapi ? '在 Studio 撤销或保存交付' : local ? '原始素材和工程文件保持不变' : '替换前备份原文件 · 新增直接导入 Originals');
         syncDeliveryUI();
     }
 
     function renderLog(render) {
         setText($('middlewareLogText'), render || (() => t(host === 'audiomesh'
             ? '点击左侧工作单元「＋」新建素材，或选择已有素材替换音源。' : host === 'wwise'
-                ? '多轨修改只保存在会话中；确认后点击“渲染并导回 Wwise”替换目标源 WAV。'
+                ? '点击左侧容器「＋」新增 Sound SFX 音频，或选择已有音频源替换源 WAV。'
                 : '多轨修改只保存在会话中。渲染后请在宿主中导入新素材。')));
         $('btnRevealMiddlewareFile').classList.toggle('hidden', !deliveredFile);
     }
@@ -484,6 +502,7 @@
     }
 
     function connectAapiWhenAvailable() {
+        if (document.hidden) return;
         if (host === 'audiomesh' && state.workspace === 'wwise' && aapiAutoConnect
             && !connection && !busy && !autoConnecting && !dirty && !$('aapiManualConnection').open) {
             attempt(() => connect(false, true));
@@ -491,7 +510,7 @@
     }
 
     async function connect(pick = false, automatic = false) {
-        if (!pick && !automatic && host === 'audiomesh' && newAssetDraft()) return refreshAudioMeshDraft();
+        if (!pick && !automatic && (host === 'audiomesh' || host === 'wwise') && newAssetDraft()) return refreshAudioMeshDraft();
         if (automatic) {
             if (busy || autoConnecting || connection || dirty || host !== 'audiomesh') return;
             autoConnecting = true;
@@ -592,8 +611,8 @@
             }
             renderTree();
             render();
-            renderLog(!updated ? () => t('请在左侧选择一个目标工作单元')
-                : connection.write ? undefined : () => t('AudioMesh 授予了只读权限，无法交付素材。'));
+            renderLog(!updated ? () => t(host === 'wwise' ? '请在左侧选择一个目标容器或工作单元' : '请在左侧选择一个目标工作单元')
+                : host === 'wwise' || connection.write ? undefined : () => t('AudioMesh 授予了只读权限，无法交付素材。'));
         } catch (error) {
             handleAapiError(error);
             renderLog(() => describeError(error));
@@ -622,13 +641,15 @@
             connection = null;
             activeWorkUnitId = null;
             expanded.clear();
+            filteredExpansion.clear();
+            dockFilters = null;
             if (nextHost === host) pendingClips.length = 0;
             deliveredFile = null;
             aapiAutoConnect = nextHost !== host;
             host = nextHost;
             $('wwiseFilter').value = '';
             if (state.workspace === 'wwise') $('searchInput').value = '';
-            localStorage.setItem('soundbot-middleware-host', host);
+            localStorage.setItem('soundbot-workbench-host', host);
             emptySession();
             renderTree();
         } finally {
@@ -673,7 +694,7 @@
                 if (!countClips() && $('bottomStage')?.classList?.contains?.('dock-collapsed')) {
                     $('btnMiniClose')?.click?.();
                 }
-                renderLog(connection.write ? undefined : () => t('AudioMesh 授予了只读权限，无法交付素材。'));
+                renderLog(host === 'wwise' || connection.write ? undefined : () => t('AudioMesh 授予了只读权限，无法交付素材。'));
                 return;
             }
             const mainClip = { id: crypto.randomUUID(), name: selected.name, middleware_token: selected.token,
@@ -698,6 +719,7 @@
             api.get(`/api/v1/middleware/selection/${encodeURIComponent(token)}/waveform`).then(data => {
                 if (target?.token !== token) return;
                 mainClip.peaks = data.peaks;
+                mainClip.channelPeaks = data.channel_peaks || null;
                 render();
             }).catch(error => {
                 if (target?.token === token && selected.delivery === 'audiomesh_replace') renderLog(() => describeError(error));
@@ -1007,8 +1029,12 @@
                 if (!canvas.isConnected) return;
                 const from = Math.floor(clip.offset / clip.maxDuration * clip.peaks.length);
                 const to = Math.ceil((clip.offset + clip.duration) / clip.maxDuration * clip.peaks.length);
-                waveform.drawMini(canvas, { waveformData: clip.peaks.slice(from, to), inactiveColor: getComputedStyle(node).getPropertyValue('--tx2').trim() });
+                const channelPeaks = Array.isArray(clip.channelPeaks) && clip.channelPeaks.length >= 2
+                    ? clip.channelPeaks.map(ch => ch.slice(from, to))
+                    : null;
+                waveform.drawMini(canvas, { waveformData: clip.peaks.slice(from, to), channelPeaks, inactiveColor: getComputedStyle(node).getPropertyValue('--tx2').trim() });
             };
+            clipRepainters.push(paint);
             requestAnimationFrame(paint);
         }
         const startHandle = el('span', null, 'clip-trim left');
@@ -1225,6 +1251,7 @@
         tracksBox.style.setProperty('--lane-width', width);
         $('dawRuler').style.setProperty('--lane-width', width);
         syncRulerScroll();
+        scheduleClipRepaint();
     }
 
     function changeZoom(factor) {
@@ -1243,9 +1270,20 @@
         $('timelineZoomReset').textContent = `${Math.round(zoom * 100)}%`;
     }
 
+    function releaseContainerCanvases(container) {
+        if (!container?.querySelectorAll) return;
+        for (const canvas of container.querySelectorAll('canvas')) {
+            waveform?.invalidate?.(canvas);
+            canvas.width = 0;
+            canvas.height = 0;
+        }
+    }
+
     function render() {
         if (editingClip) return;
         closeClipMenu();
+        clipRepainters.length = 0;
+        releaseContainerCanvases($('dawTracks'));
         $('wwiseObjName').textContent = newAssetDraft()
             ? t('新增素材到「{name}」', { name: source.name }) : source?.name || t('选择工程音频源');
         $('wwiseObjPath').textContent = target
@@ -1284,10 +1322,12 @@
                     () => connect(), 'pill-btn solid');
                 openBtn.disabled = busy;
                 actions.append(openBtn);
-            } else if (host === 'audiomesh') {
-                empty.append(el('p', t('选择左侧已有素材替换音源，或直接选择下方工作单元新建素材')));
+            } else if (host === 'audiomesh' || host === 'wwise') {
+                empty.append(el('p', t(host === 'wwise'
+                    ? '选择左侧已有音频源替换源 WAV，或选择下方节点直接新增音频到 Wwise'
+                    : '选择左侧已有素材替换音源，或直接选择下方工作单元新建素材')));
                 for (const dest of newAssetDestinations().slice(0, 8)) {
-                    const quick = button(t('新建到「{name}」', { name: dest.workUnitPath || dest.name }), () => {
+                    const quick = button(t('新建到「{name}」', { name: dest.name || dest.workUnitPath }), () => {
                         activeWorkUnitId = dest.id;
                         return choose(dest);
                     }, 'pill-btn');
@@ -1468,7 +1508,8 @@
         }
         pause();
         const next = { ...clip, id: crypto.randomUUID(), name: item.filename,
-            maxDuration: item.duration, start: snapPosition ? startAt(position) : position, peaks: item.peaks };
+            maxDuration: item.duration, start: snapPosition ? startAt(position) : position,
+            peaks: item.peaks, channelPeaks: item.channelPeaks || null };
         track.clips.push(next);
         if (newAssetDraft() && !customAssetName && countClips() === 1) {
             const filename = (item.filename || '').replace(/\.[^./\\]+$/, '');
@@ -1484,6 +1525,7 @@
             api.get(`/api/v1/files/${encodeURIComponent(next.file_id)}/waveform?${params}`).then(data => {
                 if (!tracks.some(current => current.clips.includes(next))) return;
                 next.peaks = data.peaks;
+                next.channelPeaks = data.channel_peaks || null;
                 render();
             }).catch(() => {});
         }
@@ -1502,10 +1544,10 @@
     function stageClip(clip, item) {
         if (busy) return;
         if (target) return addClip(clip, item, !newAssetDraft() || countClips() > 0);
-        if (host === 'audiomesh') {
+        if (host === 'audiomesh' || host === 'wwise') {
             if (pendingClips.length >= 128) throw new Error('会话最多支持 128 个剪辑');
             pendingClips.push({ clip, item });
-            say(t('请在左侧选择一个目标工作单元'));
+            say(t(host === 'wwise' ? '请在左侧选择一个目标容器或工作单元' : '请在左侧选择一个目标工作单元'));
         } else {
             pendingClips.splice(0, pendingClips.length, { clip, item });
             say(t('请选择工程音频源以添加选区'));
@@ -1516,7 +1558,8 @@
         if (target) return true;
         const destination = readyWorkUnit();
         if (!destination) {
-            say(t(host === 'audiomesh' ? '请在左侧选择一个目标工作单元' : '请选择工程音频源以添加选区'));
+            say(t(host === 'audiomesh' ? '请在左侧选择一个目标工作单元'
+                : host === 'wwise' ? '请在左侧选择一个目标容器或工作单元' : '请选择工程音频源以添加选区'));
             return false;
         }
         activeWorkUnitId = destination.id;
@@ -1577,6 +1620,7 @@
         if (ui.draggingAudio) { dockRowsDirty = true; return; }
         dockRowsDirty = false;
         const scroll = $('miniRows').scrollLeft;
+        releaseContainerCanvases($('miniRows'));
         const canQuickAdd = Boolean((target || readyWorkUnit()) && !busy);
         const nodes = dockItems.map(item => {
             const node = el('div', null, 'mini-row');
@@ -1748,7 +1792,7 @@
                     return curve ? [[track.clips.indexOf(left), track.clips.indexOf(right), curve]] : [];
                 }),
                 effects: fx.enabled(track.effects, live),
-                clips: track.clips.map(({ id, name, maxDuration, peaks, ...clip }) => clip)
+                clips: track.clips.map(({ id, name, maxDuration, peaks, channelPeaks, ...clip }) => clip)
             }))
         };
     }
@@ -1816,6 +1860,12 @@
                     : adding ? '已导入「{name}」到 AudioMesh。可在 Studio 试听、撤销或保存。'
                         : '已交付到 Studio。可在 Studio 试听、撤销或保存。', { name: result.name }));
                 say(t('已交付 {name}', { name: result.name }));
+            } else if (host === 'wwise' && adding) {
+                if (result.connection) connection = result.connection;
+                emptySession();
+                renderTree();
+                renderLog(() => t('已导入「{name}」到 Wwise。可在 Wwise 工程中查看与保存。', { name: result.name }));
+                say(t('已导入 {name}', { name: result.name }));
             } else if (replace) {
                 emptySession();
                 renderLog(() => t('源 WAV 已更新 · Wwise 转换状态待确认'));
@@ -1847,10 +1897,15 @@
             if (renderedMix.painted !== renderedMix.revision) {
                 renderedMix.data = Float32Array.from({ length: 1200 }, (_, i) =>
                     Math.max(0, renderedMix.peakBetween(i * total / 1200, (i + 1) * total / 1200)));
+                renderedMix.channelData = renderedMix.channels >= 2 ? [0, 1].map(ch =>
+                    Float32Array.from({ length: 1200 }, (_, i) =>
+                        Math.max(0, renderedMix.channelPeakBetween(ch, i * total / 1200, (i + 1) * total / 1200)))
+                ) : null;
                 renderedMix.painted = renderedMix.revision;
             }
             const css = getComputedStyle(document.documentElement);
-            waveform.renderMain($('dawRenderedWave'), { waveformData: renderedMix.data, duration: total,
+            waveform.renderMain($('dawRenderedWave'), { waveformData: renderedMix.data,
+                channelPeaks: renderedMix.channelData, duration: total,
                 progress: time / total, backgroundColor: css.getPropertyValue('--bg0'),
                 activeColor: css.getPropertyValue('--tx1'), inactiveColor: css.getPropertyValue('--tx2') });
             $('dawDuration').textContent = fmt(total);
@@ -1966,7 +2021,13 @@
         renderHostLabels();
         renderLog();
         window.addEventListener('soundbot-language', renderHostLabels);
-        setInterval(connectAapiWhenAvailable, 1800);
+        const aapiTimer = setInterval(connectAapiWhenAvailable, 1800);
+        window.addEventListener('beforeunload', () => {
+            clearInterval(aapiTimer);
+            releaseContainerCanvases($('dawTracks'));
+            releaseContainerCanvases($('miniRows'));
+            waveform?.invalidate?.($('dawRenderedWave'));
+        });
         on('btnConnectInline', () => connect());
         on('btnWwiseConnect', () => connection ? disconnect() : connect());
         on('btnChooseHostProject', () => connect(true));
@@ -2081,8 +2142,20 @@
         });
     }
 
+    let shownOnce = false;
     window.SoundBotTimeline = {
-        show: async () => { renderTree(); render(); await loadDock(); }, duration, auditionEnd, renderTree, loadDock, hideDock,
+        show: async () => {
+            if (!shownOnce) {
+                shownOnce = true;
+                renderTree();
+                render();
+            } else {
+                layoutTimeline();
+                renderControls();
+                syncTransport();
+            }
+            void loadDock();
+        }, duration, auditionEnd, renderTree, loadDock, hideDock,
         hasLibraryClips, discard, stageClip, play, playhead, audioDropLane, dropAudio, insertFromEditor,
         refreshDockRows: () => { if (dockRowsDirty) renderDock(); },
         refreshDockResults: () => { dockQueryKey = null; return loadDock(); },

@@ -22,18 +22,163 @@ const COLORS: &[&str] = &[
     "#9b56bd", "#8760e2",
 ];
 
+#[derive(Clone)]
+struct NewDestination {
+    id: String,
+    name: String,
+    path: String,
+}
+
 pub(super) struct Workspace {
     url: String,
     project: Value,
+    containers: HashMap<String, NewDestination>,
     selected: Option<Selected>,
 }
 
-struct Selected {
-    audio: Selection,
-    asset: String,
-    parent: String,
-    digest: String,
-    bits: u8,
+enum Selected {
+    Replace {
+        audio: Selection,
+        asset: String,
+        parent: String,
+        digest: String,
+        bits: u8,
+    },
+    NewAudio {
+        token: String,
+        destination: NewDestination,
+        rate: u32,
+        channels: u16,
+        bits: u8,
+    },
+}
+
+fn load_details(client: &mut Client) -> Result<(Value, HashMap<String, NewDestination>, Value)> {
+    let project = project(client)?;
+    let sounds = sounds(client, true)?;
+    let rows = client.objects("$ from type AudioFileSource", SOURCE_FIELDS)?;
+    let mut surfaces = Vec::new();
+    let mut nodes = HashMap::new();
+    let mut containers = HashMap::new();
+    let mut roots = std::collections::BTreeSet::new();
+    for row in &rows {
+        let Some(sound) = sounds.get(parent(row).unwrap_or_default()) else {
+            continue;
+        };
+        if row["originalWavFilePath"]
+            .as_str()
+            .is_none_or(str::is_empty)
+        {
+            continue;
+        }
+        let Some(path) = row["path"].as_str() else {
+            continue;
+        };
+        if let Some(root) = path
+            .strip_prefix('\\')
+            .and_then(|path| path.split('\\').next())
+            && !root.contains('"')
+        {
+            roots.insert(root.to_owned());
+        }
+        let color = color(sound);
+        surfaces.push(json!({"id":row["id"],"name":row["name"],"path":path,"type":"AudioFileSource","color":color}));
+        if let Some(path) = sound["path"].as_str() {
+            nodes.insert(
+                path.to_owned(),
+                json!({"id":sound["id"],"type":"Sound","color":color}),
+            );
+        }
+    }
+    if roots.is_empty() {
+        roots.extend([
+            "Actor-Mixer Hierarchy".to_owned(),
+            "Containers".to_owned(),
+        ]);
+    }
+    for root in roots {
+        let query = format!("$ from object \"\\{root}\" select this, descendants");
+        let result = client
+            .objects(&query, &["id", "name", "type", "path", "@@Color", "@Color"])
+            .or_else(|_| client.objects(&query, &["id", "name", "type", "path", "@@Color"]))
+            .or_else(|_| client.objects(&query, &["id", "name", "type", "path", "@Color"]))
+            .or_else(|_| client.objects(&query, &["id", "name", "type", "path"]));
+        for item in result.unwrap_or_default() {
+            let (Some(path), Some(kind)) = (item["path"].as_str(), item["type"].as_str()) else {
+                continue;
+            };
+            let visible = matches!(
+                kind,
+                "PhysicalFolder"
+                    | "WorkUnit"
+                    | "Folder"
+                    | "ActorMixer"
+                    | "RandomSequenceContainer"
+                    | "SwitchContainer"
+                    | "BlendContainer"
+                    | "Container"
+            );
+            if !visible
+                && !nodes.contains_key(path)
+                && path.bytes().filter(|byte| *byte == b'\\').count() != 1
+            {
+                continue;
+            }
+            let color = color(&item).map(str::to_owned).or_else(|| {
+                nodes
+                    .get(path)
+                    .and_then(|prior| prior["color"].as_str())
+                    .map(str::to_owned)
+            });
+            nodes.insert(
+                path.to_owned(),
+                json!({"id":item["id"],"name":item["name"],"type":kind,"color":color}),
+            );
+            // Allow creating and importing brand-new Sound SFX objects directly under
+            // any Wwise hierarchy container / WorkUnit / Folder / Actor-Mixer.
+            let can_import_child = matches!(
+                kind,
+                "WorkUnit"
+                    | "Folder"
+                    | "ActorMixer"
+                    | "RandomSequenceContainer"
+                    | "SwitchContainer"
+                    | "BlendContainer"
+                    | "Container"
+            );
+            if can_import_child
+                && let Some(object_id) = item["id"].as_str().filter(|v| !v.is_empty())
+            {
+                let dest_key = format!("new:{object_id}");
+                let leaf = item["name"]
+                    .as_str()
+                    .filter(|v| !v.is_empty())
+                    .or_else(|| path.rsplit('\\').find(|seg| !seg.is_empty()))
+                    .unwrap_or("Wwise");
+                if !containers.contains_key(&dest_key) {
+                    containers.insert(
+                        dest_key.clone(),
+                        NewDestination {
+                            id: object_id.to_owned(),
+                            name: leaf.to_owned(),
+                            path: path.to_owned(),
+                        },
+                    );
+                    surfaces.push(json!({
+                        "id": dest_key,
+                        "name": leaf,
+                        "path": path,
+                        "workUnitId": object_id,
+                        "workUnitPath": path,
+                        "parentType": kind,
+                        "new": true
+                    }));
+                }
+            }
+        }
+    }
+    let details = json!({"host":"wwise","delivery":"replace","project":project,"sources":surfaces,"objects":nodes,"write":true});
+    Ok((project, containers, details))
 }
 
 impl Workspace {
@@ -42,97 +187,60 @@ impl Workspace {
             .as_str()
             .unwrap_or("ws://127.0.0.1:8080/waapi");
         let mut client = Client::open(url)?;
-        let project = project(&mut client)?;
-        let sounds = sounds(&mut client, true)?;
-        let rows = client.objects("$ from type AudioFileSource", SOURCE_FIELDS)?;
-        let mut surfaces = Vec::new();
-        let mut nodes = HashMap::new();
-        let mut roots = std::collections::BTreeSet::new();
-        for row in &rows {
-            let Some(sound) = sounds.get(parent(row).unwrap_or_default()) else {
-                continue;
-            };
-            if row["originalWavFilePath"]
-                .as_str()
-                .is_none_or(str::is_empty)
-            {
-                continue;
-            }
-            let Some(path) = row["path"].as_str() else {
-                continue;
-            };
-            if let Some(root) = path
-                .strip_prefix('\\')
-                .and_then(|path| path.split('\\').next())
-                && !root.contains('"')
-            {
-                roots.insert(root);
-            }
-            let color = color(sound);
-            surfaces.push(json!({"id":row["id"],"name":row["name"],"path":path,"type":"AudioFileSource","color":color}));
-            if let Some(path) = sound["path"].as_str() {
-                nodes.insert(
-                    path.to_owned(),
-                    json!({"id":sound["id"],"type":"Sound","color":color}),
-                );
-            }
-        }
-        if roots.is_empty() {
-            roots.extend(["Actor-Mixer Hierarchy", "Containers"]);
-        }
-        for root in roots {
-            let query = format!("$ from object \"\\{root}\" select this, descendants");
-            let result = client
-                .objects(&query, &["id", "type", "path", "@@Color", "@Color"])
-                .or_else(|_| client.objects(&query, &["id", "type", "path", "@@Color"]))
-                .or_else(|_| client.objects(&query, &["id", "type", "path", "@Color"]))
-                .or_else(|_| client.objects(&query, &["id", "type", "path"]));
-            for item in result.unwrap_or_default() {
-                let (Some(path), Some(kind)) = (item["path"].as_str(), item["type"].as_str())
-                else {
-                    continue;
-                };
-                let visible = matches!(
-                    kind,
-                    "PhysicalFolder"
-                        | "WorkUnit"
-                        | "Folder"
-                        | "ActorMixer"
-                        | "RandomSequenceContainer"
-                        | "SwitchContainer"
-                        | "BlendContainer"
-                        | "Container"
-                );
-                if !visible
-                    && !nodes.contains_key(path)
-                    && path.bytes().filter(|byte| *byte == b'\\').count() != 1
-                {
-                    continue;
-                }
-                let color = color(&item).map(str::to_owned).or_else(|| {
-                    nodes
-                        .get(path)
-                        .and_then(|prior| prior["color"].as_str())
-                        .map(str::to_owned)
-                });
-                nodes.insert(
-                    path.to_owned(),
-                    json!({"id":item["id"],"type":kind,"color":color}),
-                );
-            }
-        }
-        let details = json!({"host":"wwise","delivery":"replace","project":project,"sources":surfaces,"objects":nodes});
+        let (project, containers, details) = load_details(&mut client)?;
         Ok((
             Self {
                 url: url.to_owned(),
                 project,
+                containers,
                 selected: None,
             },
             details,
         ))
     }
 
+    pub fn refresh(&mut self) -> Result<Value> {
+        let mut client = Client::open(&self.url)?;
+        let (project, containers, details) = load_details(&mut client)?;
+        self.project = project;
+        self.containers = containers;
+        Ok(details)
+    }
+
     pub fn select(&mut self, library: &Library, asset: &str) -> Result<Value> {
+        if let Some(dest) = self.containers.get(asset).cloned() {
+            let mut client = Client::open(&self.url)?;
+            let current = project(&mut client)?;
+            ensure!(
+                current["path"] == self.project["path"] && current["id"] == self.project["id"],
+                "Wwise project changed"
+            );
+            let token = id();
+            let rate = 48_000;
+            let channels = 2;
+            let bits = 24;
+            self.selected = Some(Selected::NewAudio {
+                token: token.clone(),
+                destination: dest.clone(),
+                rate,
+                channels,
+                bits,
+            });
+            return Ok(json!({
+                "token": token,
+                "name": dest.name,
+                "project": self.project,
+                "host": "wwise",
+                "delivery": "wwise_new",
+                "parent_id": dest.id,
+                "parent_path": dest.path,
+                "duration": 0.0,
+                "sample_rate": rate,
+                "channels": channels,
+                "bits": bits,
+                "library_reference": false
+            }));
+        }
         let mut client = Client::open(&self.url)?;
         let (row, path) = binding(&mut client, &self.project, asset, false)?;
         let parent = parent(&row)
@@ -158,7 +266,7 @@ impl Workspace {
                 &[Text(&crate::library::path_key(&selection.path)?)],
             )?
             .is_empty();
-        self.selected = Some(Selected {
+        self.selected = Some(Selected::Replace {
             audio: selection,
             asset: asset.to_owned(),
             parent,
@@ -176,10 +284,9 @@ impl Workspace {
     }
 
     pub fn selected(&self) -> Result<Option<Selection>> {
-        let Some(selected) = self.selected.as_ref() else {
+        let Some(Selected::Replace { audio: source, .. }) = self.selected.as_ref() else {
             return Ok(None);
         };
-        let source = &selected.audio;
         available(&source.path, false)?;
         ensure!(
             identity(&source.path)? == source.identity && fingerprint(&source.path)? == source.key,
@@ -194,17 +301,120 @@ impl Workspace {
         catalog: &Catalog,
         mut payload: Value,
     ) -> Result<Value> {
-        let selected = self
-            .selected
-            .as_ref()
-            .filter(|selected| payload["token"] == selected.audio.token)
-            .context("Select the Wwise source again")?;
-        let audio = &selected.audio;
+        let is_new = matches!(
+            self.selected.as_ref(),
+            Some(Selected::NewAudio { token, .. }) if payload["token"] == *token
+        );
+        if is_new {
+            let Some(Selected::NewAudio {
+                destination,
+                rate,
+                channels,
+                bits,
+                ..
+            }) = self.selected.as_ref().map(|s| match s {
+                Selected::NewAudio {
+                    token,
+                    destination,
+                    rate,
+                    channels,
+                    bits,
+                } => Selected::NewAudio {
+                    token: token.clone(),
+                    destination: destination.clone(),
+                    rate: *rate,
+                    channels: *channels,
+                    bits: *bits,
+                },
+                Selected::Replace { .. } => unreachable!(),
+            })
+            else {
+                unreachable!()
+            };
+            let raw_name = payload["delivery_name"]
+                .as_str()
+                .unwrap_or("SoundBot_SFX")
+                .trim();
+            let clean_name: String = raw_name
+                .chars()
+                .filter(|ch| !ch.is_control() && !matches!(ch, '\\' | '/' | '<' | '>' | ':' | '*' | '?' | '"' | '|'))
+                .take(120)
+                .collect();
+            let asset_name = if clean_name.trim().is_empty() {
+                "SoundBot_SFX".to_owned()
+            } else {
+                clean_name.trim().to_owned()
+            };
+            let mut client = Client::open(&self.url)?;
+            let current = project(&mut client)?;
+            ensure!(
+                current["path"] == self.project["path"] && current["id"] == self.project["id"],
+                "Wwise project changed"
+            );
+            payload["rate"] = json!(rate);
+            payload["channels"] = json!(channels);
+            payload["start"] = json!(0);
+            let import_root = backup_directory(library)?.with_file_name("wwise-imports");
+            fs::create_dir_all(&import_root)?;
+            let staged_path = import_root.join(format!("{asset_name}-{}.wav", id()));
+            let _cleanup = TempImportFile(staged_path.clone());
+            let mut writer = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&staged_path)?;
+            host_mix(catalog, payload, bits, None, 86_400.0, &mut writer)?;
+            writer.sync_all()?;
+            drop(writer);
+            let audio_file = display_path(&staged_path)?;
+            let parent_path = destination.path.trim_end_matches('\\');
+            let object_path = format!("{parent_path}\\<Sound SFX>{asset_name}");
+            let imported = client.call(
+                "ak.wwise.core.audio.import",
+                json!({"return": ["id", "name", "path", "type"]}),
+                json!({
+                    "importOperation": "createNew",
+                    "default": { "importLanguage": "SFX" },
+                    "imports": [{
+                        "audioFile": audio_file,
+                        "objectPath": object_path
+                    }]
+                }),
+            )?;
+            let created = imported["objects"]
+                .as_array()
+                .and_then(|list| list.first())
+                .cloned()
+                .unwrap_or_else(|| json!({"name": asset_name, "path": object_path}));
+            let (project, containers, details) = load_details(&mut client)?;
+            self.project = project;
+            self.containers = containers;
+            self.selected = None;
+            return Ok(json!({
+                "status": "source_imported",
+                "name": created["name"].as_str().unwrap_or(&asset_name),
+                "object_id": created["id"],
+                "path": created["path"].as_str().unwrap_or(&object_path),
+                "connection": details
+            }));
+        }
+
+        let Some(Selected::Replace {
+            audio,
+            asset,
+            parent: selected_parent,
+            digest: selected_digest,
+            bits: selected_bits,
+        }) = self.selected.as_ref().filter(|selected| {
+            matches!(selected, Selected::Replace { audio, .. } if payload["token"] == audio.token)
+        })
+        else {
+            anyhow::bail!("Select the Wwise source again");
+        };
         let mut client = Client::open(&self.url)?;
         let verify = |client: &mut Client| -> Result<()> {
-            let (row, path) = binding(client, &self.project, &selected.asset, true)?;
+            let (row, path) = binding(client, &self.project, asset, true)?;
             ensure!(
-                path == audio.path && parent(&row) == Some(selected.parent.as_str()),
+                path == audio.path && parent(&row) == Some(selected_parent.as_str()),
                 "Wwise source binding changed"
             );
             Ok(())
@@ -212,7 +422,7 @@ impl Workspace {
         verify(&mut client)?;
         inspect(&audio.path, true)?;
         ensure!(
-            digest(&audio.path)? == selected.digest,
+            digest(&audio.path)? == *selected_digest,
             "The Wwise original changed; select it again"
         );
         payload["rate"] = json!(audio.rate);
@@ -226,7 +436,7 @@ impl Workspace {
         host_mix(
             catalog,
             payload,
-            selected.bits,
+            *selected_bits,
             Some((&audio.token, &audio.path)),
             86_400.0,
             &mut writer,
@@ -240,7 +450,7 @@ impl Workspace {
         let backup = backup_root.join(format!("{id}.wav"));
         private_copy(&audio.path, &backup)?;
         let after = digest(&stage.0)?;
-        if digest(&backup)? != selected.digest || digest(&audio.path)? != selected.digest {
+        if digest(&backup)? != *selected_digest || digest(&audio.path)? != *selected_digest {
             let _ = fs::remove_file(&backup);
             anyhow::bail!("The Wwise original changed during rendering");
         }
@@ -249,7 +459,7 @@ impl Workspace {
         let target = display_path(&audio.path)?;
         let stage_name = display_path(&stage.0)?;
         let backup_name = display_path(&backup)?;
-        let before = &selected.digest;
+        let before = selected_digest;
         fs::set_permissions(&stage.0, fs::metadata(&audio.path)?.permissions())?;
         db.query(
             "INSERT INTO render_files(path,state,target,before_hash,after_hash,backup)
@@ -497,6 +707,13 @@ impl Staged {
     }
 }
 impl Drop for Staged {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+struct TempImportFile(PathBuf);
+impl Drop for TempImportFile {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.0);
     }

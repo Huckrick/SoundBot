@@ -283,8 +283,13 @@ async function main() {
   wetPeaks.truncate(1.04);
   assert.strictEqual(wetPeaks.peakBetween(1.041, 1.042), -1, 'waveform retained stale tail data after seeking');
   checkLoudnessMeter();
-  assert(workspace.includes('visiblePreviews()') && workspace.includes('[...waves].slice(0, 2)'),
-    'thumbnail generation is not bounded to visible assets');
+  assert(workspace.includes('visiblePreviews()') && workspace.includes('[...waves].slice(0, 8)') &&
+    workspace.includes('MAX_VISIBLE_ROWS') && workspace.includes('PRELOAD_AHEAD_ROWS'),
+    'thumbnail generation must be bounded to viewport + preload buffer');
+  assert(!indexHtml.includes('id="wIn"') && !indexHtml.includes('id="wOut"') && !indexHtml.includes('class="wave-times"'),
+    'waveform in/out horizontal bar should stay removed');
+  assert(timeline.includes("delivery === 'wwise_new'") && timeline.includes("soundbot-workbench-host"),
+    'Wwise new-audio draft and Wwise default workbench host should be wired');
   assert(!workspace.includes('if (!previous && next && Object.keys(state.filter).length) applyFilter({})'),
     'searching must not silently clear active user filters');
   assert(workspace.includes("className = 'filter-chip'") || workspace.includes("'filter-chip'"),
@@ -407,16 +412,20 @@ async function main() {
   assert.strictEqual(modules.waveform.isValidData([0, 0.25, -0.5]), true);
   assert.strictEqual(modules.waveform.isValidData([0, NaN]), false);
 
-  let createdLayers = 0;
+  const fillLabels = [];
+  const offscreenLayers = [];
+  let lineToCalls = 0;
+  let strokeCalls = 0;
   const context2d = () => ({
     setTransform() {}, fillRect() {}, save() {}, beginPath() {}, rect() {}, clip() {}, translate() {},
-    moveTo() {}, lineTo() {}, closePath() {}, fill() {}, restore() {}, clearRect() {}, drawImage() {},
-    stroke() {}, arc() {}
+    moveTo() {}, lineTo() { lineToCalls += 1; }, closePath() {}, fill() {}, restore() {},
+    clearRect() {}, drawImage() {}, stroke() { strokeCalls += 1; }, arc() {}, fillText(text) { fillLabels.push(text); }
   });
   const ownerDocument = {
     createElement: () => {
-      createdLayers += 1;
-      return { width: 0, height: 0, getContext: context2d };
+      const layer = { width: 0, height: 0, getContext: context2d };
+      offscreenLayers.push(layer);
+      return layer;
     }
   };
   const mainCanvas = {
@@ -429,7 +438,48 @@ async function main() {
   const peaks = [0.1, 0.4, 0.2, 0.8];
   modules.waveform.renderMain(mainCanvas, { waveformData: peaks, duration: 1000, progress: 0.1 });
   modules.waveform.renderMain(mainCanvas, { waveformData: peaks, duration: 1000, progress: 0.8 });
-  assert.strictEqual(createdLayers, 2, 'static waveform layers were rebuilt for a progress-only frame');
+  assert.strictEqual(offscreenLayers.length, 2, 'static waveform layers were rebuilt for a progress-only frame');
+  assert(fillLabels.includes('M'), 'mono waveform should label M channel');
+  const stereoLanes = [[0.9, 0.8, 0.7, 0.6], [0.1, 0.2, 0.1, 0.2]];
+  modules.waveform.renderMain(mainCanvas, { waveformData: peaks, channelPeaks: stereoLanes, duration: 1000, progress: 0.2 });
+  assert(fillLabels.includes('L') && fillLabels.includes('R'), 'stereo waveform should render split L and R lanes');
+  lineToCalls = 0;
+  strokeCalls = 0;
+  const detailSlice = {
+    start: 0,
+    end: 200,
+    bins: 4,
+    envelope: new Float32Array([-0.2, 0.3, -0.8, 0.9, -0.4, 0.4, -0.1, 0.2]),
+    channelEnvelopes: [
+      new Float32Array([-0.2, 0.3, -0.8, 0.9, -0.4, 0.4, -0.1, 0.2]),
+      new Float32Array([-0.1, 0.1, -0.3, 0.3, -0.2, 0.2, -0.05, 0.05])
+    ]
+  };
+  modules.waveform.renderMain(mainCanvas, {
+    waveformData: peaks, channelPeaks: stereoLanes, detailSlice,
+    duration: 1000, zoomLevel: 12, scrollOffset: 0, progress: 0.05
+  });
+  assert(lineToCalls > 0 && strokeCalls > 0, 'zoomed high-res bipolar waveform should trace crisp vector contours');
+  assert.strictEqual(offscreenLayers.length, 2, 'offscreen waveform canvases should be reused at matching dimensions');
+  modules.waveform.invalidate(mainCanvas);
+  assert(offscreenLayers.every(layer => layer.width === 0 && layer.height === 0),
+    'waveform.invalidate must release offscreen GPU canvas backing stores');
+  assert(workspace.includes('waveArea.onpointerdown') && !workspace.includes('canvas.onlostpointercapture'),
+    'waveform range selection should use full waveArea window listeners without destructive lostpointercapture rollback');
+  assert(workspace.includes('scheduleWaveDetail') && read('assets/renderer/timeline.js').includes('scheduleClipRepaint'),
+    'zoomed waveforms and DAW clips should refresh high-resolution vectors on zoom');
+  assert(!workspace.includes('listWindowLimit') && !workspace.includes('listPreviousWindows'),
+    'hard catalog page limit and stale page-window array should stay removed');
+  assert(workspace.includes('ROW_UNLOAD_DELAY_MS') && workspace.includes('maybePrefetchAhead'),
+    'infinite list requires lookahead prefetch and delayed off-screen unloading');
+  assert(read('assets/renderer/equalizer.js').includes('responseEngines'),
+    'equalizer should reuse cached OfflineAudioContext instances instead of leaking per render');
+  assert(indexHtml.includes('id="mcpStatusPill"') && indexHtml.includes('id="mcpFolderScope"') && indexHtml.includes('id="mcpQuickToggle"'),
+    'unified MCP & API Hub controls are missing');
+  assert(indexHtml.includes('id="treeSearch"') && indexHtml.includes('#22c55e'),
+    'left rail folder name search input and green connected MCP dot are required');
+  assert(indexHtml.includes('id="waveAxis"') && workspace.includes('showChannelLabels: false') && !indexHtml.includes('支持任意 MCP 客户端实时接管与自定义 API 模型对话。'),
+    'waveform L/R labels should live in dedicated waveAxis gutter without overlapping waveform, and redundant AI footer note should stay removed');
 
   const inlineScripts = [...indexHtml.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)];
   assert.strictEqual(inlineScripts.length, 0, 'workspace logic should be packaged in renderer modules');

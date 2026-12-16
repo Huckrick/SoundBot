@@ -178,19 +178,22 @@ impl Middleware {
             .active
             .lock()
             .map_err(|_| anyhow::anyhow!("Middleware state unavailable"))?;
-        let Some(Workspace::AudioMesh(workspace)) = active.as_mut() else {
-            anyhow::bail!("SESSION_REVOKED");
-        };
-        let result = workspace.refresh_details();
-        if let Err(error) = &result
-            && matches!(
-                error.to_string().as_str(),
-                "SESSION_REVOKED" | "AAPI_ACCESS_REVOKED"
-            )
-        {
-            *active = None;
+        match active.as_mut() {
+            Some(Workspace::AudioMesh(workspace)) => {
+                let result = workspace.refresh_details();
+                if let Err(error) = &result
+                    && matches!(
+                        error.to_string().as_str(),
+                        "SESSION_REVOKED" | "AAPI_ACCESS_REVOKED"
+                    )
+                {
+                    *active = None;
+                }
+                result
+            }
+            Some(Workspace::Wwise(workspace)) => workspace.refresh(),
+            _ => anyhow::bail!("SESSION_REVOKED"),
         }
-        result
     }
 
     fn connect(&self, payload: &Value) -> Result<Value> {

@@ -19,6 +19,23 @@
     const isCut = band => band.shape.endsWith('_cut');
     const hasQ = band => !band.shape.endsWith('_shelf');
     const number = (n, digits) => Number(n.toFixed(digits));
+    const responseEngines = new Map();
+
+    function getResponseFilters(sourceRate) {
+        const rate = Math.max(8000, Math.min(384000, Number(sourceRate) || 48000));
+        if (responseEngines.has(rate)) {
+            const hit = responseEngines.get(rate);
+            responseEngines.delete(rate);
+            responseEngines.set(rate, hit);
+            return hit;
+        }
+        if (responseEngines.size >= 4) responseEngines.delete(responseEngines.keys().next().value);
+        const context = new OfflineAudioContext(1, 1, rate);
+        const filters = Array.from({ length: bandLimit }, () => context.createBiquadFilter());
+        const engine = { context, filters };
+        responseEngines.set(rate, engine);
+        return engine;
+    }
 
     function editor(effect, changed, sourceRate, knob, reset) {
         const root = el('div', null, 'eq-editor');
@@ -80,7 +97,6 @@
         controls.append(plot, fields, actions, menu);
         root.append(controls, dialog);
         let selected = Math.min(1, effect.bands.length - 1);
-        let responseContext, filters;
         let lastSpectrum;
         const responseFrequencies = Float32Array.from({ length: 181 }, (_, i) => hz(i / 180));
         const magnitude = new Float32Array(responseFrequencies.length);
@@ -295,10 +311,7 @@
 
         function updateResponse() {
             response.fill(0);
-            if (!responseContext) {
-                responseContext = new OfflineAudioContext(1, 1, sourceRate);
-                filters = Array.from({ length: bandLimit }, () => responseContext.createBiquadFilter());
-            }
+            const { filters } = getResponseFilters(sourceRate);
             for (const [index, band] of effect.bands.entries()) {
                 if (!band.enabled) continue;
                 const filter = filters[index];
@@ -319,7 +332,7 @@
             const width = plot.clientWidth, height = plot.clientHeight;
             if (!width || !height) return;
             const box = dimensions();
-            const dpr = devicePixelRatio || 1;
+            const dpr = Math.max(2, Math.min(3, devicePixelRatio || 1));
             const pixelWidth = Math.round(width * dpr);
             const pixelHeight = Math.round(height * dpr);
             if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
@@ -413,7 +426,11 @@
         plot.ondblclick = event => { if (!event.target.closest('.eq-point')) addBand(...valuesAt(event)); };
         rebuildPoints();
         sync();
-        return { root, paint, reset: () => {
+        return { root, paint, dispose: () => {
+            closeMenu();
+            canvas.width = 0;
+            canvas.height = 0;
+        }, reset: () => {
             closeMenu();
             selected = Math.min(1, effect.bands.length - 1);
             rebuildPoints();

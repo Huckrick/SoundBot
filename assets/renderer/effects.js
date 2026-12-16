@@ -49,6 +49,8 @@
     let peak = [0, 0];
     let paintSpectrum;
     let spectrumWasActive;
+    let disposeEditor;
+    let meterSettled = false;
     const loudnessCache = new Map();
     const redraw = [];
 
@@ -56,7 +58,7 @@
         const width = canvas.clientWidth;
         const height = canvas.clientHeight;
         if (!width || !height) return;
-        const scale = devicePixelRatio || 1;
+        const scale = Math.max(2, Math.min(3, devicePixelRatio || 1));
         canvas.width = Math.round(width * scale);
         canvas.height = Math.round(height * scale);
         const context = canvas.getContext('2d');
@@ -368,6 +370,12 @@
 
     function render() {
         const rack = $('rack');
+        disposeEditor?.();
+        disposeEditor = null;
+        for (const canvas of rack.querySelectorAll('canvas')) {
+            canvas.width = 0;
+            canvas.height = 0;
+        }
         redraw.length = 0;
         paintSpectrum = null;
         const { chain, label, changed, rate } = current || {};
@@ -421,6 +429,7 @@
             if (effect.kind === 'eq') {
                 editor = equalizer.editor(effect, changed, rate, knob, reset);
                 paintSpectrum = editor.paint;
+                disposeEditor = editor.dispose;
                 redraw.push(editor.paint);
                 card.append(editor.root);
             } else {
@@ -587,10 +596,38 @@
     }
 
     function resetLoudness() {
+        meterSettled = false;
         playback.resetMeterReading();
         for (const id of ['lufsI', 'lufsTp', 'lufsLra']) $(id).textContent = '—';
+        if ($('fileChannelPeaks')) $('fileChannelPeaks').textContent = '';
         setText($('fileLoudnessStatus'), '');
+        syncMeterChannels();
         void measure();
+    }
+
+    function currentMeterChannels() {
+        if (playback.active) return playback.activeChannels?.() === 1 ? 1 : 2;
+        if (state.workspace === 'library' && state.selected?.channels === 1) return 1;
+        return 2;
+    }
+
+    function syncMeterChannels() {
+        const ch = currentMeterChannels();
+        const chStr = String(ch);
+        const editorMeters = document.querySelector('.channel-meters');
+        if (editorMeters && editorMeters.dataset.channels !== chStr) {
+            editorMeters.dataset.channels = chStr;
+            const labelL = editorMeters.querySelector('.ch:first-child span');
+            if (labelL) labelL.textContent = ch === 1 ? 'M' : 'L';
+        }
+        const vstMeters = document.querySelector('#liveMeterPanel .meters');
+        if (vstMeters && vstMeters.dataset.channels !== chStr) {
+            vstMeters.dataset.channels = chStr;
+            const mLabelL = $('mLabelL');
+            if (mLabelL) mLabelL.textContent = ch === 1 ? 'M' : 'L';
+        }
+        const caption = $('liveMeterChannelBadge');
+        if (caption) caption.textContent = ch === 1 ? t('单声道') : t('立体声');
     }
 
     async function measure() {
@@ -605,9 +642,26 @@
                 const value = metric === 'integrated' && result.true_peak == null ? null : result[metric];
                 $(id).textContent = value?.toFixed(1) ?? '−∞';
             }
+            const peakEl = $('fileChannelPeaks');
+            if (peakEl) {
+                const chPeaks = result.channel_peaks;
+                if (Array.isArray(chPeaks) && chPeaks.length >= 2) {
+                    const fmtDb = v => v == null ? '−∞' : v.toFixed(1);
+                    peakEl.textContent = `L ${fmtDb(chPeaks[0])} · R ${fmtDb(chPeaks[1])} dBFS`;
+                } else if (Array.isArray(chPeaks) && chPeaks.length === 1) {
+                    peakEl.textContent = `M ${chPeaks[0] == null ? '−∞' : chPeaks[0].toFixed(1)} dBFS`;
+                } else {
+                    peakEl.textContent = '';
+                }
+            }
             setText($('fileLoudnessStatus'), '');
         };
-        if (loudnessCache.has(key)) return display(loudnessCache.get(key));
+        if (loudnessCache.has(key)) {
+            const hit = loudnessCache.get(key);
+            loudnessCache.delete(key);
+            loudnessCache.set(key, hit);
+            return display(hit);
+        }
         setText($('fileLoudnessStatus'), () => t('分析中…'));
         // The server may still be decoding after a client abort. Keep a single
         // in-flight analysis and pick up the latest selection when it finishes.
@@ -630,10 +684,19 @@
     function meters(levels = [0, 0]) {
         const visible = !$('vstPanel').classList.contains('hidden');
         const { values, clipping } = playback.meterReading();
+        const hasValues = Boolean(values.momentary != null || values.integrated != null || values.truePeak != null);
+        if (!playback.active && !clipping && !hasValues && peak[0] === 0 && peak[1] === 0 && !spectrumWasActive) {
+            if (meterSettled) return;
+            meterSettled = true;
+        } else {
+            meterSettled = false;
+        }
+        syncMeterChannels();
+        const ch = currentMeterChannels();
         for (const [i, name] of ['L', 'R'].entries()) {
-            const amplitude = levels[i] || 0;
+            const amplitude = ch === 1 && i === 1 ? 0 : (levels[i] || 0);
             const percent = Math.min(100, Math.max(0, (20 * Math.log10(amplitude) + 60) / 60 * 100));
-            peak[i] = playback.active ? Math.max(percent, peak[i] - 1.1) : 0;
+            peak[i] = playback.active && !(ch === 1 && i === 1) ? Math.max(percent, peak[i] - 1.1) : 0;
             if (visible) {
                 $(`m${name}`).style.height = `${percent}%`;
                 $(`m${name}`).parentElement.classList.toggle('overload', Boolean(clipping & (1 << i)));
@@ -648,6 +711,19 @@
         $('liveLra').textContent = values.range?.toFixed(1) ?? '—';
         $('liveTruePeak').textContent = Math.abs(values.truePeak) < 0.05 && values.truePeak != null
             ? '0.0' : values.truePeak?.toFixed(1) ?? '−∞';
+        const liveChPeaks = $('liveChannelPeaks');
+        if (liveChPeaks) {
+            const tp = values.channelTruePeaks;
+            if (Array.isArray(tp) && tp.length >= 2 && ch >= 2) {
+                const fmtDb = v => v == null ? '−∞' : (Math.abs(v) < 0.05 ? '0.0' : v.toFixed(1));
+                liveChPeaks.textContent = `L ${fmtDb(tp[0])} · R ${fmtDb(tp[1])}`;
+            } else if (Array.isArray(tp) && tp.length >= 1 && ch === 1) {
+                const v = tp[0];
+                liveChPeaks.textContent = `M ${v == null ? '−∞' : (Math.abs(v) < 0.05 ? '0.0' : v.toFixed(1))}`;
+            } else {
+                liveChPeaks.textContent = '';
+            }
+        }
         $('truePeakMetric').classList.toggle('overload', Boolean(clipping));
         $('peakWarning').disabled = !clipping;
         if (paintSpectrum) {
@@ -674,6 +750,7 @@
 
     window.SoundBotEffects = { create, enabled, useRack, resetLoudness, settings, discover, meters, preview, finishEditing,
         refreshLayout: () => {
+            meterSettled = false;
             redraw.forEach(paint => paint());
             void measure();
         } };

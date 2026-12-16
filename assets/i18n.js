@@ -2,8 +2,17 @@
 (() => {
     const locale = window.SoundBotLocale;
     const storageKey = 'soundbot_language';
-    const routeLocale = new URLSearchParams(location.search).get('locale');
-    const initialLocale = locale.normalize(routeLocale) || locale.normalize(localStorage.getItem(storageKey));
+    const params = new URLSearchParams(location.search);
+    const routeLocale = params.get('locale');
+    const savedLocale = localStorage.getItem(storageKey);
+    const systemLocale = params.get('systemLocale');
+    const browserLocales = Array.isArray(navigator.languages) && navigator.languages.length
+        ? navigator.languages
+        : [navigator.language];
+    const initialLocale = locale.normalize(routeLocale)
+        || locale.normalize(savedLocale)
+        || locale.normalize(systemLocale)
+        || locale.resolve(browserLocales);
     let formatter = locale.create(initialLocale);
     const labels = [];
     const stateLabels = new WeakMap();

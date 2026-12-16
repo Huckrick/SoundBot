@@ -146,6 +146,31 @@ impl Native {
                     return Some(invalid_request());
                 };
                 if *mode == "waveform" {
+                    if query.contains_key("start") || query.contains_key("end") {
+                        let Some(start) = query
+                            .get("start")
+                            .and_then(|value| value.parse::<f64>().ok())
+                        else {
+                            return Some(invalid_request());
+                        };
+                        let Some(end) = query
+                            .get("end")
+                            .and_then(|value| value.parse::<f64>().ok())
+                        else {
+                            return Some(invalid_request());
+                        };
+                        let points = match query.get("points") {
+                            Some(value) => match value.parse::<usize>() {
+                                Ok(count) => count,
+                                Err(_) => return Some(invalid_request()),
+                            },
+                            None => 2000,
+                        };
+                        return Some(
+                            self.media
+                                .waveform_region(catalog, project, asset, start, end, points),
+                        );
+                    }
                     return Some(self.media.waveform(catalog, project, asset));
                 }
                 match catalog.asset_path(project, asset) {
@@ -170,8 +195,8 @@ impl Native {
                         }
                         "artwork" => return Some(crate::native_media::artwork(&path)),
                         "details" => crate::native_media::details(&path),
-                        "loudness" => match crate::ffmpeg::loudness(&path) {
-                            Ok(levels) => Ok(serde_json::to_value(levels).expect("Loudness JSON")),
+                        "loudness" => match crate::ffmpeg::loudness_detailed(&path) {
+                            Ok(levels) => Ok(levels),
                             Err(error_value) => {
                                 eprintln!("Native loudness analysis failed: {error_value:#}");
                                 return Some(error(
@@ -1267,6 +1292,198 @@ mod tests {
     }
 
     #[test]
+    fn native_stereo_waveform_preserves_channel_balance_and_persists() {
+        let sandbox = Fixture::new();
+        let stereo_path = sandbox.0.join("panned_stereo.wav");
+        let spec = hound::WavSpec {
+            channels: 2,
+            sample_rate: 48_000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut writer = hound::WavWriter::create(&stereo_path, spec).unwrap();
+        for i in 0..4800 {
+            let phase = (i as f32 * 0.1).sin();
+            // Hard-left panned signal: left near full scale, right at 10%.
+            writer.write_sample((phase * 28_000.0) as i16).unwrap();
+            writer.write_sample((phase * 2_800.0) as i16).unwrap();
+        }
+        writer.finalize().unwrap();
+        let profile = sandbox.0.join("profile");
+        let library = Library::open(&profile).unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let server = Server::new_native(library, "fixture".to_owned()).unwrap();
+            let job = parse(server.dispatch(call(Method::POST, "/api/v1/projects/default/imports", json!({"file_paths":[stereo_path]}))).await).await;
+            assert_eq!(complete(&server, job["job_id"].as_str().unwrap()).await["state"], "completed");
+            let list = parse(server.dispatch(call(Method::GET, "/api/v1/projects/default/catalog", Value::Null)).await).await;
+            let id = list["files"][0]["id"].as_str().unwrap();
+            let first = parse(server.dispatch(call(Method::GET, &format!("/api/v1/files/{id}/waveform?project_id=default"), Value::Null)).await).await;
+            assert_eq!(first["channels"], 2);
+            let lanes = first["channel_peaks"].as_array().expect("stereo channel_peaks");
+            assert_eq!(lanes.len(), 2);
+            let max_l = lanes[0].as_array().unwrap().iter().filter_map(Value::as_f64).fold(0.0_f64, f64::max);
+            let max_r = lanes[1].as_array().unwrap().iter().filter_map(Value::as_f64).fold(0.0_f64, f64::max);
+            assert!(max_l > 0.9 && max_r < 0.2, "expected L >> R balance, got L={max_l} R={max_r}");
+            let batch = parse(server.dispatch(call(Method::POST, "/api/v1/waveforms/batch", json!({"project_id":"default","points":256,"cached_only":true,"file_ids":[id]}))).await).await;
+            let item = &batch["items"][0];
+            assert_eq!(item["ok"], true);
+            assert_eq!(item["channel_peaks"].as_array().unwrap().len(), 2);
+            assert_eq!(item["channel_peaks"][0].as_array().unwrap().len(), 256);
+
+            // High-resolution zoomed bipolar region waveform preserves stereo balance and negative/positive troughs.
+            let zoomed = parse(
+                server
+                    .dispatch(call(
+                        Method::GET,
+                        &format!("/api/v1/files/{id}/waveform?project_id=default&start=0.02&end=0.06&points=256"),
+                        Value::Null,
+                    ))
+                    .await,
+            )
+            .await;
+            assert_eq!(zoomed["bins"], 256);
+            assert_eq!(zoomed["envelope"].as_array().unwrap().len(), 512);
+            let ch_env = zoomed["channel_envelopes"].as_array().expect("stereo channel_envelopes");
+            assert_eq!(ch_env.len(), 2);
+            let left_env: Vec<f64> = ch_env[0].as_array().unwrap().iter().filter_map(Value::as_f64).collect();
+            let right_env: Vec<f64> = ch_env[1].as_array().unwrap().iter().filter_map(Value::as_f64).collect();
+            let left_min = left_env.iter().copied().fold(f64::INFINITY, f64::min);
+            let left_max = left_env.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            let right_abs = right_env.iter().copied().map(f64::abs).fold(0.0_f64, f64::max);
+            assert!(left_min < -0.8 && left_max > 0.8, "expected bipolar sine envelope, got min={left_min} max={left_max}");
+            assert!(right_abs < 0.2, "expected L >> R balance in zoomed region, got R={right_abs}");
+            assert!(zoomed["raw_max"].as_f64().unwrap() > 0.5);
+            let bad = server
+                .dispatch(call(
+                    Method::GET,
+                    &format!("/api/v1/files/{id}/waveform?project_id=default&start=0.06&end=0.02"),
+                    Value::Null,
+                ))
+                .await;
+            assert_eq!(bad.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        });
+    }
+
+    #[test]
+    fn native_empowered_mcp_browse_organize_stage_and_source_protection() {
+        let sandbox = Fixture::new();
+        let lib_dir = sandbox.0.join("SFX_Library").join("Footsteps");
+        fs::create_dir_all(&lib_dir).unwrap();
+        let input = lib_dir.join("boot_step.wav");
+        tone(&input);
+        let original = fs::read(&input).unwrap();
+        let free_export_dir = sandbox.0.join("ProjectAudio").join("Deliveries");
+        let profile = sandbox.0.join("profile");
+        let library = Library::open(&profile).unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let server = Server::new_native(library, "fixture".to_owned()).unwrap();
+            let job = parse(server.dispatch(call(Method::POST, "/api/v1/projects/default/imports", json!({"folder_path": sandbox.0.join("SFX_Library")}))).await).await;
+            assert_eq!(complete(&server, job["job_id"].as_str().unwrap()).await["state"], "completed");
+
+            let root = "/api/v1/automation";
+            let admin = |method, suffix: &str, payload| server.dispatch(call(method, &format!("{root}/admin{suffix}"), payload));
+            let quick = parse(admin(Method::POST, "/quick-enable", json!({"enabled": true})).await).await;
+            let client_id = quick["active_client_id"].as_str().unwrap().to_owned();
+            server.publish_automation(4321).unwrap();
+            let credentials = crate::automation_security::discover(&profile, &client_id).unwrap();
+            let agent = |method, suffix, payload: Value| {
+                let body = Full::new(Bytes::from(payload.to_string()));
+                let request = Request::builder().method(method).uri(format!("{root}{suffix}"))
+                    .header("authorization", format!("Bearer {}", credentials.token))
+                    .header("x-soundbot-instance", &credentials.instance).body(body).unwrap();
+                server.dispatch(request)
+            };
+
+            // Ping lights up live presence with clean agent name (no version clutter).
+            assert_eq!(agent(Method::POST, "/ping", json!({"client_info":{"name":"Claude","version":"1.0"}})).await.status(), StatusCode::OK);
+            let live = parse(admin(Method::GET, "/live", Value::Null).await).await;
+            assert_eq!(live["clients"][0]["online"], true);
+            assert_eq!(live["clients"][0]["agent"], "Claude");
+
+            // Workspace focus sync propagates into get_context & search_sounds(use_active_folder).
+            parse(admin(Method::PUT, "/workspace", json!({"library_id":"default","folder":lib_dir,"auto_stage":true})).await).await;
+            let ctx = parse(agent(Method::GET, "/context", Value::Null).await).await;
+            assert_eq!(ctx["free_export"], true);
+            assert_eq!(ctx["source_protection"], "read_only_original_files");
+            assert!(ctx["libraries"].as_array().is_some_and(|libs| !libs.is_empty()));
+
+            // Folder name search finds nested subfolders quickly by name.
+            let searched_folders = parse(
+                server
+                    .dispatch(call(Method::GET, "/api/v1/projects/default/catalog/folders?q=foot", Value::Null))
+                    .await,
+            )
+            .await;
+            assert!(
+                searched_folders
+                    .as_array()
+                    .is_some_and(|rows| rows.iter().any(|row| row["path"].as_str().is_some_and(|p| p.ends_with("Footsteps")) && row["count"] == 1)),
+                "expected folder search hit for Footsteps, got {searched_folders}"
+            );
+
+            // Browse library folders + search by friendly folder name without full path.
+            let browsed = parse(agent(Method::POST, "/browse", json!({})).await).await;
+            assert!(browsed["folders"].as_array().is_some());
+            let found = parse(agent(Method::POST, "/search", json!({"folder":"Footsteps","query":"boot"})).await).await;
+            assert_eq!(found["total"], 1);
+            let asset_id = found["files"][0]["id"].as_str().unwrap().to_owned();
+
+            // Organize non-destructively (tags, favorite, UCS, group, tag folder).
+            let tagged = parse(agent(Method::POST, "/organize", json!({"action":"add_tags","asset_ids":[asset_id],"tags":["Foley","Game"]})).await).await;
+            assert_eq!(tagged["updated"], 1);
+            let grouped = parse(agent(Method::POST, "/organize", json!({"action":"add_to_group","asset_ids":[asset_id],"group_name":"Hero Steps","create_if_missing":true})).await).await;
+            assert_eq!(grouped["updated"], 1);
+            let meta = parse(agent(Method::POST, "/organize", json!({"action":"set_metadata","asset_ids":[asset_id],"ucs":"FEETFoot","title":"Hero Boot"})).await).await;
+            assert_eq!(meta["updated"], 1);
+            let live_after_org = parse(admin(Method::GET, "/live", Value::Null).await).await;
+            assert!(live_after_org["catalog_revision"].as_u64().unwrap() >= 3);
+
+            // Live show_in_soundbot with curated asset_ids hydrates assets for zero-click auto-stage.
+            let staged = parse(agent(Method::POST, "/presentation", json!({"asset_ids":[asset_id],"note":"Picked hero footstep","autoplay":true})).await).await;
+            assert_eq!(staged["auto_stage"], true);
+            let details = parse(admin(Method::GET, &format!("/presentations/{}", staged["presentation_id"].as_str().unwrap()), Value::Null).await).await;
+            assert_eq!(details["assets"].as_array().unwrap().len(), 1);
+            assert_eq!(details["autoplay"], true);
+
+            // Free direct asset export outside library sources succeeds without touching original file.
+            let exported = agent(Method::POST, "/exports", json!({"asset_id":asset_id,"output_dir":free_export_dir,"name":"hero_step"})).await;
+            assert_eq!(exported.status(), StatusCode::ACCEPTED);
+            let export_job: Value = serde_json::from_slice(&exported.into_body().collect().await.unwrap().to_bytes()).unwrap();
+            let export_path = format!("/jobs/{}", export_job["job_id"].as_str().unwrap());
+            let export_done = loop {
+                let next = parse(agent(Method::GET, &export_path, Value::Null).await).await;
+                if !matches!(next["state"].as_str(), Some("pending" | "running")) { break next; }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            };
+            assert_eq!(export_done["state"], "completed", "{export_done}");
+            assert!(free_export_dir.join("hero_step.wav").is_file());
+
+            // IRON RULE: exporting into a registered library source directory MUST be rejected!
+            let blocked = agent(Method::POST, "/exports", json!({"asset_id":asset_id,"output_dir":lib_dir,"name":"overwrite_attempt"})).await;
+            assert_eq!(blocked.status(), StatusCode::ACCEPTED);
+            let blocked_job: Value = serde_json::from_slice(&blocked.into_body().collect().await.unwrap().to_bytes()).unwrap();
+            let blocked_path = format!("/jobs/{}", blocked_job["job_id"].as_str().unwrap());
+            let blocked_done = loop {
+                let next = parse(agent(Method::GET, &blocked_path, Value::Null).await).await;
+                if !matches!(next["state"].as_str(), Some("pending" | "running")) { break next; }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            };
+            assert_eq!(blocked_done["state"], "failed", "{blocked_done}");
+            assert_eq!(blocked_done["error"]["code"], "source_protected");
+            assert!(!lib_dir.join("overwrite_attempt.wav").exists());
+            assert_eq!(fs::read(&input).unwrap(), original);
+        });
+    }
+
+    #[test]
     #[ignore = "requires native FFmpeg and generated compressed-audio fixtures"]
     fn native_compressed_desktop_media_contract() {
         let sandbox = Fixture::new();
@@ -2151,6 +2368,216 @@ mod tests {
                 first["metadata"]["keyword_score"]
                     .as_f64()
                     .is_some_and(f64::is_finite)
+            );
+        });
+    }
+
+    #[test]
+    fn native_pooled_catalog_pagination_cache_invalidation_and_batch_waveforms() {
+        let sandbox = Fixture::new();
+        let profile = sandbox.0.join("profile");
+        let audio_root = sandbox.0.join("library");
+        let dir_a = audio_root.join("alpha");
+        let dir_b = audio_root.join("beta");
+        fs::create_dir_all(&profile).unwrap();
+        fs::create_dir_all(&dir_a).unwrap();
+        fs::create_dir_all(&dir_b).unwrap();
+
+        // Create 8 WAVs (mix of mono & stereo, differing durations & folders) to exercise parallel probing & all sorts.
+        let specs = [
+            (dir_a.join("sfx_01_door.wav"), 1u16, 4_800usize, 0.8f32, 0.0f32),
+            (dir_a.join("sfx_02_wind.wav"), 2, 9_600, 0.9, 0.2),
+            (dir_a.join("sfx_03_hit.wav"), 1, 14_400, 0.7, 0.0),
+            (dir_a.join("sfx_04_boom.wav"), 2, 19_200, 0.4, 0.9),
+            (dir_b.join("sfx_05_step.wav"), 1, 7_200, 0.6, 0.0),
+            (dir_b.join("sfx_06_rain.wav"), 2, 12_000, 0.85, 0.85),
+            (dir_b.join("sfx_07_bell.wav"), 1, 16_800, 0.5, 0.0),
+            (dir_b.join("sfx_08_click.wav"), 2, 21_600, 0.95, 0.15),
+        ];
+        for (path, channels, frames, left_amp, right_amp) in &specs {
+            let mut writer = hound::WavWriter::create(
+                path,
+                hound::WavSpec {
+                    channels: *channels,
+                    sample_rate: 48_000,
+                    bits_per_sample: 16,
+                    sample_format: hound::SampleFormat::Int,
+                },
+            )
+            .unwrap();
+            for index in 0..*frames {
+                let phase = (index as f32 * 0.05).sin();
+                writer
+                    .write_sample((phase * left_amp * 28_000.0) as i16)
+                    .unwrap();
+                if *channels == 2 {
+                    writer
+                        .write_sample((phase * right_amp * 28_000.0) as i16)
+                        .unwrap();
+                }
+            }
+            writer.finalize().unwrap();
+        }
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let library = Library::open(&profile).unwrap();
+        runtime.block_on(async {
+            let server = Server::new_native(library.clone(), "fixture".to_owned()).unwrap();
+            let imported = parse(
+                server
+                    .dispatch(call(
+                        Method::POST,
+                        "/api/v1/projects/default/imports",
+                        json!({"folder_path": audio_root, "recursive": true}),
+                    ))
+                    .await,
+            )
+            .await;
+            let job = complete(&server, imported["job_id"].as_str().unwrap()).await;
+            assert_eq!(job["state"], "completed");
+            assert_eq!(job["imported"], 8);
+
+            // Verify deferred-JSON cursor pagination parity across EVERY sort mode & FTS5 query.
+            for query in [
+                "sort=newest&limit=3",
+                "sort=name&limit=3",
+                "sort=name_desc&limit=3",
+                "sort=duration&limit=3",
+                "sort=duration_desc&limit=3",
+                "sort=folder&limit=3",
+                "q=sfx&limit=3",
+            ] {
+                let mut seen = std::collections::HashSet::new();
+                let mut cursor: Option<String> = None;
+                let mut pages = 0;
+                loop {
+                    let mut url = format!("/api/v1/projects/default/catalog?{query}");
+                    if let Some(ref c) = cursor {
+                        url.push_str("&cursor=");
+                        url.push_str(&url::form_urlencoded::byte_serialize(c.as_bytes()).collect::<String>());
+                    }
+                    let page = parse(server.dispatch(call(Method::GET, &url, Value::Null)).await).await;
+                    let files = page["files"].as_array().unwrap();
+                    if pages == 0 {
+                        assert_eq!(page["total"], 8, "unexpected total for {query}: {page}");
+                    }
+                    for item in files {
+                        let id = item["id"].as_str().unwrap().to_owned();
+                        assert!(seen.insert(id), "duplicate row across cursor pages for {query}");
+                    }
+                    pages += 1;
+                    assert!(pages <= 4, "pagination failed to terminate for {query}");
+                    if page["next_cursor"].is_null() {
+                        break;
+                    }
+                    cursor = Some(page["next_cursor"].to_string());
+                }
+                assert_eq!(seen.len(), 8, "cursor pagination missed rows for {query}");
+            }
+
+            // Verify CatalogCache serves facets/projects/folders AND invalidates immediately on DB write.
+            let initial_facets = parse(
+                server
+                    .dispatch(call(Method::GET, "/api/v1/projects/default/catalog/facets", Value::Null))
+                    .await,
+            )
+            .await;
+            assert_eq!(initial_facets["tags"].as_array().unwrap().len(), 0);
+            // Second call hits the versioned cache.
+            let cached_facets = parse(
+                server
+                    .dispatch(call(Method::GET, "/api/v1/projects/default/catalog/facets", Value::Null))
+                    .await,
+            )
+            .await;
+            assert_eq!(cached_facets, initial_facets);
+
+            let first_page = parse(
+                server
+                    .dispatch(call(Method::GET, "/api/v1/projects/default/catalog?limit=8", Value::Null))
+                    .await,
+            )
+            .await;
+            let all_ids: Vec<String> = first_page["files"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|f| f["id"].as_str().unwrap().to_owned())
+                .collect();
+            let first_id = &all_ids[0];
+            parse(
+                server
+                    .dispatch(call(
+                        Method::POST,
+                        "/api/v1/projects/default/catalog/update",
+                        json!({"ids": [first_id], "action": "tags", "value": ["impact"]}),
+                    ))
+                    .await,
+            )
+            .await;
+            let updated_facets = parse(
+                server
+                    .dispatch(call(Method::GET, "/api/v1/projects/default/catalog/facets", Value::Null))
+                    .await,
+            )
+            .await;
+            assert_eq!(updated_facets["tags"].as_array().unwrap().len(), 1);
+            assert_eq!(updated_facets["tags"][0]["name"], "impact");
+
+            // Verify single-query parallel waveform_batch decode, compact DB persistence, and cached_only batch hit.
+            let decoded_batch = parse(
+                server
+                    .dispatch(call(
+                        Method::POST,
+                        "/api/v1/waveforms/batch",
+                        json!({"project_id": "default", "points": 256, "cached_only": false, "file_ids": all_ids}),
+                    ))
+                    .await,
+            )
+            .await;
+            let decoded_items = decoded_batch["items"].as_array().unwrap();
+            assert_eq!(decoded_items.len(), 8);
+            assert!(decoded_items.iter().all(|item| item["ok"] == true));
+            let stereo_item = decoded_items
+                .iter()
+                .find(|item| item["channels"] == 2)
+                .expect("stereo batch waveform");
+            assert_eq!(stereo_item["channel_peaks"].as_array().unwrap().len(), 2);
+
+            // Check compact persisted JSON in SQLite (4-decimal rounding keeps 6000-float stereo JSON < 50 KB).
+            let db = library.connect().unwrap();
+            let raw_sizes = db
+                .query(
+                    "SELECT length(peaks_json) FROM files WHERE project_id='default' AND channels=2 LIMIT 1",
+                    &[],
+                )
+                .unwrap();
+            let stereo_json_len: usize = raw_sizes[0].parse().unwrap();
+            assert!(
+                stereo_json_len > 1000 && stereo_json_len < 50_000,
+                "expected compact stereo peaks_json, got {stereo_json_len} bytes"
+            );
+
+            // Subsequent cached_only batch read succeeds for all 8 files in 1 SQL query.
+            let cached_batch = parse(
+                server
+                    .dispatch(call(
+                        Method::POST,
+                        "/api/v1/waveforms/batch",
+                        json!({"project_id": "default", "points": 256, "cached_only": true, "file_ids": all_ids}),
+                    ))
+                    .await,
+            )
+            .await;
+            assert!(
+                cached_batch["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|item| item["ok"] == true && item["cached"] == true)
             );
         });
     }

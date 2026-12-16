@@ -118,10 +118,9 @@ impl Client {
         Ok(client)
     }
 
-    pub fn objects(&mut self, query: &str, fields: &[&str]) -> Result<Vec<Value>> {
+    pub fn call(&mut self, uri: &str, options: Value, args: Value) -> Result<Value> {
         self.request += 1;
-        let data =
-            json!([48,self.request,{"return":fields},"ak.wwise.core.object.get",[],{"waql":query}]);
+        let data = json!([48, self.request, options, uri, [], args]);
         self.send(1, data.to_string().as_bytes())?;
         let deadline = std::time::Instant::now() + Duration::from_secs(12);
         let result = loop {
@@ -141,10 +140,19 @@ impl Client {
                 _ => bail!("Wwise object query failed"),
             }
         };
-        let content = result
+        result
             .get(4)
             .or_else(|| result[3].get(0))
-            .context("Missing Wwise result")?;
+            .cloned()
+            .context("Missing Wwise result")
+    }
+
+    pub fn objects(&mut self, query: &str, fields: &[&str]) -> Result<Vec<Value>> {
+        let content = self.call(
+            "ak.wwise.core.object.get",
+            json!({"return": fields}),
+            json!({"waql": query}),
+        )?;
         let objects = content["return"]
             .as_array()
             .context("Missing Wwise object list")?;

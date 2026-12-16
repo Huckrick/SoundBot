@@ -221,6 +221,15 @@ input[type=range]:hover::-webkit-slider-thumb{transform:scale(1.12);box-shadow:0
 .view-tabs .view-item.on svg{opacity:1}
 .view-item .cnt{margin-left:auto;font-size:11px;color:var(--tx3)}
 #treeLabel[hidden]{display:none}
+.tree-search{position:relative;margin-bottom:8px;flex:none}
+.tree-search[hidden]{display:none}
+.tree-search input{width:100%;height:28px;background:var(--well-bg);border:1px solid var(--panel-border);border-radius:var(--r-pill);padding:0 11px;color:var(--tx1);font-size:11.5px;outline:none;box-shadow:inset 0 1px 3px rgba(0,0,0,.26);transition:border-color .14s ease,box-shadow .14s ease}
+.tree-search input::placeholder{color:var(--tx3)}
+.tree-search input:focus{border-color:var(--line2);box-shadow:0 0 0 2px var(--acc-dim),inset 0 1px 3px rgba(0,0,0,.26)}
+.tree-search-item{display:flex;flex-direction:column;gap:1px;min-width:0;flex:1;text-align:left;padding:3px 2px}
+.tree-search-head{display:flex;align-items:center;gap:6px;min-width:0}
+.tree-search-path{font-size:10px;color:var(--tx3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tree-empty{padding:12px 8px;font-size:11px;color:var(--tx3);text-align:center}
 .tree{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;padding:2px 2px 12px 0;display:flex;flex-direction:column;gap:2px}
 .tree .view-item{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tree .tree-command{white-space:normal;overflow-wrap:anywhere;line-height:1.35}
@@ -340,12 +349,18 @@ input[type=range]:hover::-webkit-slider-thumb{transform:scale(1.12);box-shadow:0
 .peak-reading:disabled{cursor:default}
 .loud-num.overload{border-color:var(--meter-overload);background:color-mix(in srgb,var(--meter-overload) 12%,var(--bg2))}
 .loud-num.overload .v,.loud-num.overload .v small{color:var(--meter-overload)}
-.meters{display:flex;gap:5px;align-items:stretch;min-height:108px;padding:4px 0}
+.meters{display:flex;gap:5px;align-items:stretch;min-height:112px;padding:4px 0}
+.meter-col{display:flex;flex-direction:column;align-items:center;gap:3px}
+.meter-col .meter{flex:1}
+.meter-col .meter-lbl{font-size:9px;font-weight:600;color:var(--tx3);line-height:1;letter-spacing:.2px}
+.meters[data-channels="1"] .meter-col:nth-child(2){display:none}
+.meters[data-channels="1"] .meter-col:first-child .meter{width:18px}
 .meter{width:12px;background:var(--meter-track);border:1px solid var(--panel-border);border-radius:var(--r-xs);position:relative;overflow:hidden}
 .meter .fill{position:absolute;bottom:0;left:0;right:0;background:linear-gradient(to top,var(--tx3),var(--tx1));height:4%;transition:height .08s linear}
 .meter .peak{position:absolute;left:0;right:0;height:2px;background:var(--tx1);bottom:40%;box-shadow:0 0 6px var(--acc-glow)}
 .meter.overload::after{content:"";position:absolute;inset:0 0 auto;height:5px;background:var(--meter-overload)}
-.meter-scale{position:relative;width:19px;font-size:9px;color:var(--tx2);line-height:1}
+.meter-sub-peaks{font-size:10px;color:var(--tx3);margin-top:4px;font-variant-numeric:tabular-nums;min-height:14px}
+.meter-scale{position:relative;width:19px;font-size:9px;color:var(--tx2);line-height:1;margin-bottom:12px}
 .meter-scale span{position:absolute;top:var(--tick);transform:translateY(-50%)}
 .meter-scale span:first-child{transform:none}
 .meter-scale span:last-child{transform:translateY(-100%)}
@@ -455,20 +470,53 @@ input[type=range]:hover::-webkit-slider-thumb{transform:scale(1.12);box-shadow:0
 .group-entry button{flex:none}
 #assetGroups{color:var(--tx2);font-size:12px}
 
-/* ---------- AI 助手面板 ---------- */
-.ai-panel{display:flex;flex-direction:column;height:100%;padding:12px}
-.ai-msgs{flex:1;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;display:flex;flex-direction:column;gap:10px;padding-bottom:12px}
-.ai-msg{max-width:92%;font-size:12px;line-height:1.6;padding:10px 12px;border-radius:var(--r-inner);white-space:pre-wrap}
+/* ---------- MCP 顶栏连接态胶囊 & 统一 MCP/API 交互面板 ---------- */
+.mcp-pill{height:30px;padding:0 10px;border-radius:var(--r-pill);border:1px solid var(--panel-border);background:var(--ctrl-bg);box-shadow:inset 0 1px 0 var(--rim-top);font-size:11px;font-weight:580;color:var(--tx2);display:inline-flex;align-items:center;gap:6px;white-space:nowrap;transition:all .15s ease}
+.mcp-pill:hover{background:var(--ctrl-hover);color:var(--tx1);border-color:var(--line2)}
+.mcp-pill.ready{color:var(--tx1);border-color:var(--line2)}
+.mcp-pill.online{background:var(--pill-active-bg);border-color:var(--pill-active-border);box-shadow:var(--pill-active-shadow);color:var(--tx1)}
+.mcp-dot{width:7px;height:7px;border-radius:50%;background:var(--tx3);flex:none;transition:background .18s ease,box-shadow .18s ease}
+.mcp-pill.ready .mcp-dot,.mcp-dot.ready{background:var(--tx3)}
+.mcp-pill.online .mcp-dot,.mcp-dot.online{background:#22c55e;box-shadow:0 0 8px rgba(34,197,94,.52);animation:pulse 2.2s infinite}
+:root[data-theme="light"] .mcp-pill.online .mcp-dot,:root[data-theme="light"] .mcp-dot.online{background:#16a34a;box-shadow:0 0 7px rgba(22,163,74,.38)}
+
+.ai-panel{display:flex;flex-direction:column;height:100%;padding:10px;gap:8px;min-height:0;overflow:hidden}
+.mcp-hub{flex:none;display:flex;flex-direction:column;gap:7px;padding:10px;border:1px solid var(--glass-card-border);border-radius:var(--r-inner);background:var(--glass-card);box-shadow:var(--shadow-card)}
+.mcp-hub-head{display:flex;align-items:center;gap:7px;min-width:0}
+.mcp-hub-title{flex:1;min-width:0;display:flex;align-items:center;gap:6px;font-size:11.5px;font-weight:620;color:var(--tx1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mcp-hub-sub{font-size:10px;line-height:1.4;color:var(--tx3)}
+.mcp-lock-tag{font-size:9.5px;color:var(--tx2);padding:2px 7px;border-radius:var(--r-pill);border:1px solid var(--line);background:var(--well-bg);white-space:nowrap;flex:none}
+.mcp-quick-row{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.mcp-quick-row .ghost-btn{height:25px;padding:0 8px;font-size:10.5px;border-radius:var(--r-sm)}
+.mcp-quick-row .ghost-btn.on{background:var(--pill-active-bg);border-color:var(--pill-active-border);color:var(--tx1)}
+.mcp-scope-row{display:flex;align-items:center;gap:6px;min-width:0}
+.mcp-scope-row label{font-size:10px;color:var(--tx3);white-space:nowrap;flex:none}
+.mcp-scope-row select{flex:1;min-width:0;height:26px;padding:0 7px;font-size:11px;border-radius:var(--r-sm)}
+.mcp-config-box{display:flex;flex-direction:column;gap:6px;padding-top:6px;border-top:1px solid var(--line)}
+.mcp-format-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px;padding:2px;border-radius:var(--r-sm);background:var(--well-bg);border:1px solid var(--panel-border)}
+.mcp-format-tabs button{height:22px;font-size:10px;color:var(--tx3);border-radius:var(--r-xs);padding:0 3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:all .12s}
+.mcp-format-tabs button.on{background:var(--pill-active-bg);color:var(--tx1);font-weight:600}
+.mcp-config-code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10px;line-height:1.45;color:var(--tx2);background:var(--well-bg);border:1px solid var(--line);border-radius:var(--r-sm);padding:7px 8px;max-height:108px;overflow:auto;white-space:pre;user-select:text}
+.mcp-config-actions{display:flex;align-items:center;gap:5px}
+.mcp-config-actions .pill-btn,.mcp-config-actions .ghost-btn{height:26px;font-size:10.5px;padding:0 9px;border-radius:var(--r-sm)}
+.mcp-activity{display:flex;flex-direction:column;gap:4px;padding-top:6px;border-top:1px solid var(--line);max-height:112px;overflow-y:auto;overscroll-behavior:contain}
+.mcp-act-row{display:flex;align-items:center;gap:6px;font-size:10.5px;color:var(--tx2);padding:3px 6px;border-radius:var(--r-xs);background:var(--well-bg);min-width:0}
+.mcp-act-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mcp-act-row button{flex:none;font-size:10px;height:20px;padding:0 6px;border-radius:var(--r-xs)}
+.ai-chat-head{flex:none;display:flex;align-items:center;justify-content:space-between;gap:6px;padding:0 2px}
+.ai-chat-head .sec-label{margin-bottom:0;flex:1}
+.ai-chat-head .ghost-btn{height:23px;padding:0 8px;font-size:10px;border-radius:var(--r-sm)}
+.ai-msgs{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;display:flex;flex-direction:column;gap:8px;padding-bottom:6px}
+.ai-msg{max-width:92%;font-size:12px;line-height:1.55;padding:9px 11px;border-radius:var(--r-inner);white-space:pre-wrap}
 .ai-msg.bot{align-self:flex-start;background:var(--glass-card);border:1px solid var(--glass-card-border);color:var(--tx2);box-shadow:var(--shadow-card)}
 .ai-msg.user{align-self:flex-end;background:var(--solid-bg);color:var(--acc-ink);box-shadow:var(--solid-shadow)}
-.ai-chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+.ai-chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
 .ai-chip{font-size:11px;color:var(--tx2);border:1px solid var(--line2);border-radius:var(--r-pill);padding:4px 10px;background:var(--ctrl-bg);transition:all .14s}
 .ai-chip:hover{color:var(--acc-ink);background:var(--acc);border-color:var(--acc)}
-.ai-input{display:flex;gap:8px;align-items:center;border:1px solid var(--panel-border);border-radius:var(--r-pill);padding:4px 4px 4px 14px;background:var(--well-bg);box-shadow:inset 0 1px 3px rgba(0,0,0,.32)}
+.ai-input{flex:none;display:flex;gap:8px;align-items:center;border:1px solid var(--panel-border);border-radius:var(--r-pill);padding:4px 4px 4px 13px;background:var(--well-bg);box-shadow:inset 0 1px 3px rgba(0,0,0,.32)}
 .ai-input input{flex:1;min-width:0;background:none;border:none;outline:none;color:var(--tx1);font-size:12px}
 .ai-input input::placeholder{color:var(--tx3)}
-.ai-input .icon-btn{width:30px;height:30px;border-radius:50%}
-.ai-note{font-size:10px;color:var(--tx3);margin-top:8px;text-align:center}
+.ai-input .icon-btn{width:28px;height:28px;border-radius:50%}
 
 /* ---------- 底部双模式面板（单素材波形编辑器 / 中间件停靠库） ---------- */
 .bottom-stage{height:218px;flex:none;position:relative;border-radius:var(--r-panel);background:var(--panel-bg);border:1px solid var(--panel-border);box-shadow:var(--shadow-panel);min-width:0;overflow:hidden;transition:height .24s cubic-bezier(.2,.8,.2,1)}
@@ -496,17 +544,26 @@ input[type=range]:hover::-webkit-slider-thumb{transform:scale(1.12);box-shadow:0
 .clip-option-fields label{display:flex;gap:10px;justify-content:space-between;align-items:center;white-space:nowrap}
 .clip-option-fields input,#clipName{width:110px;min-width:70px;background:var(--well-bg);border:1px solid var(--line2);border-radius:var(--r-sm);color:var(--tx1);padding:4px 8px;font-size:11px}
 .editor-body{flex:1;min-height:0;display:flex}
-.channel-meters{width:46px;flex:none;border-right:1px solid var(--line);display:flex;align-items:stretch;justify-content:center;gap:5px;padding:16px 0 22px;background:var(--surface-tint)}
+.channel-meters{width:46px;flex:none;border-right:1px solid var(--line);display:flex;align-items:stretch;justify-content:center;gap:5px;padding:20px 0 16px;background:var(--surface-tint)}
+.channel-meters[data-channels="1"] .ch:nth-child(2){display:none}
+.channel-meters[data-channels="1"] .ch-meter{width:14px}
 .ch{display:flex;flex-direction:column;align-items:center;gap:2px;font-size:9px;color:var(--tx2)}
 .ch-meter{width:9px;flex:1;background:var(--meter-track);border:1px solid var(--panel-border);border-radius:var(--r-xs);position:relative;overflow:hidden}
 .ch-meter i{position:absolute;left:0;right:0;bottom:0;height:0;background:linear-gradient(to top,#3aac79 65%,#c0a75d 95%,#db735e)}
 .ch-meter b{position:absolute;left:0;right:0;height:1px;bottom:0;background:var(--tx2)}
+.wave-axis{width:22px;flex:none;display:grid;grid-template-rows:20px minmax(0,1fr) 16px;border-right:1px solid var(--line);background:var(--bg0);user-select:none}
+.wave-axis[data-channels="0"]{display:none}
+.wave-axis-cap{background:var(--surface-tint)}
+.wave-axis-lanes{display:flex;flex-direction:column;min-height:0}
+.wave-lane-tag{flex:1;display:flex;align-items:center;justify-content:center;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:9.5px;font-weight:650;color:var(--tx3);letter-spacing:.2px}
+.wave-axis[data-channels="1"] #waveLaneBottom{display:none}
+.wave-axis[data-channels="2"] #waveLaneBottom{border-top:1px solid var(--line)}
 .editor .wave-wrap{flex:1;min-width:0;margin:0;border:0;border-radius:0;display:flex;flex-direction:column;background:var(--bg0)}
 .editor .wave-wrap canvas{position:absolute;inset:0;display:block;height:100%;width:100%;touch-action:none}
-.editor .wave-times{flex:none;height:24px;align-items:center;padding:0 12px;background:var(--surface-tint)}
-.wave-gesture{flex:1;display:grid;grid-template-rows:21px minmax(0,1fr) 17px;min-height:0;--range-left:0%;--range-width:0%}
+.wave-gesture{flex:1;display:grid;grid-template-rows:20px minmax(0,1fr) 16px;min-height:0;--range-left:0%;--range-width:0%;user-select:none;-webkit-user-select:none;cursor:crosshair}
 .wave-plot,.wave-strip{position:relative;min-width:0}
 .wave-strip{background:var(--surface-tint)}
+#waveformStatus{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:11px;color:var(--tx3);pointer-events:none;user-select:none}
 .range-handle{position:absolute;left:var(--range-left);width:var(--range-width);height:100%;border:1px solid var(--tx3);color:var(--tx1);background:var(--acc-dim2);overflow:hidden;white-space:nowrap;display:flex;justify-content:center;align-items:center;font-size:10px;user-select:none}
 .range-handle:hover,.range-handle:focus-visible{border-color:var(--tx1);background:var(--bg3);outline:none}
 #dragRange{cursor:grab;border-radius:var(--r-xs) var(--r-xs) 0 0}
@@ -867,7 +924,7 @@ dialog.modal{color:var(--tx1);margin:auto}
     </div>
     <div class="workspace-switch" id="workspaceSwitch" role="tablist" aria-label="工作台切换">
       <button class="on" data-ws="library" role="tab" aria-selected="true">音效库</button>
-      <button data-ws="wwise" role="tab" aria-selected="false">中间件工作台</button>
+      <button data-ws="wwise" role="tab" aria-selected="false">工作台</button>
     </div>
     <select class="proj-pill" id="contextPill" aria-label="当前音效库"></select>
     <div class="searchbox">
@@ -892,10 +949,11 @@ dialog.modal{color:var(--tx1);margin:auto}
           <button id="impFolder">导入文件夹…</button>
         </div>
       </div>
+      <button class="mcp-pill" id="mcpStatusPill" title="MCP 自动化连接状态" aria-label="MCP 自动化连接状态"><span class="mcp-dot" id="mcpTopDot"></span><span id="mcpTopLabel">MCP</span></button>
       <button class="ghost-btn" id="btnSettings">设置</button>
       <button class="icon-btn" id="btnTheme" aria-label="切换昼夜模式" title="切换昼夜模式">
-        <svg id="iconMoon" width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M13.2 9.5A5.6 5.6 0 016.5 2.8 5.6 5.6 0 108 13.4a5.6 5.6 0 005.2-3.9z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
-        <svg id="iconSun" width="15" height="15" viewBox="0 0 16 16" fill="none" style="display:none"><circle cx="8" cy="8" r="3.2" stroke="currentColor" stroke-width="1.3"/><path d="M8 1v1.8M8 13.2V15M1 8h1.8M13.2 8H15M3 3l1.3 1.3M11.7 11.7L13 13M3 13l1.3-1.3M11.7 4.3L13 3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+        <svg id="iconMoon" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20.5 14.2A8.5 8.5 0 0 1 9.8 3.5a8.5 8.5 0 1 0 10.7 10.7Z" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <svg id="iconSun" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true" style="display:none"><circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="1.8"/><path d="M12 2.5v2.2M12 19.3v2.2M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
       </button>
     </div>
   </header>
@@ -915,6 +973,9 @@ dialog.modal{color:var(--tx1);margin:auto}
       </div>
       <div class="rail-sec" style="padding-top:4px">
         <div class="sec-label" id="treeLabel">目录</div>
+        <div class="tree-search" id="treeSearchWrap" hidden>
+          <input id="treeSearch" type="search" maxlength="200" placeholder="搜索文件夹名称…" aria-label="搜索文件夹名称">
+        </div>
         <div class="tree" id="tree"></div>
       </div>
     </aside>
@@ -1031,7 +1092,7 @@ dialog.modal{color:var(--tx1);margin:auto}
       <div class="insp-tabs" role="tablist">
         <button class="insp-tab on" id="tabDetail" role="tab" aria-controls="detailPanel" aria-selected="true">详情</button>
         <button class="insp-tab" id="tabVst" role="tab" aria-controls="vstPanel" aria-selected="false">VST</button>
-        <button class="insp-tab" id="tabAi" role="tab" aria-controls="aiPanel" aria-selected="false">AI 助手</button>
+        <button class="insp-tab" id="tabAi" role="tab" aria-controls="aiPanel" aria-selected="false">MCP / AI</button>
         <button class="insp-tab" id="tabGroups" role="tab" aria-controls="groupsPanel" aria-selected="false">分组</button>
       </div>
       <div class="insp-body" id="detailPanel" role="tabpanel" aria-labelledby="tabDetail">
@@ -1062,7 +1123,7 @@ dialog.modal{color:var(--tx1);margin:auto}
             <button class="pill-btn" id="btnReveal">打开文件位置</button>
             <button class="pill-btn" id="btnRelocate">重新定位…</button>
             <button class="pill-btn" id="btnAssetInfo">编辑信息…</button>
-            <button class="pill-btn" id="btnUseWwise" disabled>在中间件工作台使用</button>
+            <button class="pill-btn" id="btnUseWwise" disabled>在工作台使用</button>
           </div>
           <div id="assetDetailsStatus" class="asset-details-status" role="status" hidden></div>
           <div id="assetDetailsSections" class="asset-details"></div>
@@ -1071,7 +1132,7 @@ dialog.modal{color:var(--tx1);margin:auto}
 
       <div class="insp-body hidden" id="vstPanel" role="tabpanel" aria-labelledby="tabVst">
         <div class="insp-sec" id="liveMeterPanel">
-          <div class="fx-header"><span class="sec-label">实时响度</span><span class="meter-caption">试听输出</span></div>
+          <div class="fx-header"><span class="sec-label">实时响度</span><span class="meter-caption" id="liveMeterChannelBadge">立体声</span></div>
           <div class="loud-panel">
             <div class="loud-nums">
               <div class="loud-num"><div class="k">瞬时响度</div><div class="v"><span id="lufsM">−∞</span><small>LUFS</small></div></div>
@@ -1084,12 +1145,13 @@ dialog.modal{color:var(--tx1);margin:auto}
                 </button>
               </div>
             </div>
-            <div class="meters" aria-label="试听电平">
-              <div class="meter"><div class="fill" id="mL"></div><div class="peak" id="pL"></div></div>
-              <div class="meter"><div class="fill" id="mR"></div><div class="peak" id="pR"></div></div>
+            <div class="meters" data-channels="2" aria-label="试听电平">
+              <div class="meter-col"><div class="meter"><div class="fill" id="mL"></div><div class="peak" id="pL"></div></div><span class="meter-lbl" id="mLabelL">L</span></div>
+              <div class="meter-col"><div class="meter"><div class="fill" id="mR"></div><div class="peak" id="pR"></div></div><span class="meter-lbl" id="mLabelR">R</span></div>
               <div class="meter-scale"><span style="--tick:0%">0</span><span style="--tick:20%">−12</span><span style="--tick:40%">−24</span><span style="--tick:80%">−48</span><span style="--tick:100%">−60</span></div>
             </div>
           </div>
+          <div id="liveChannelPeaks" class="meter-sub-peaks"></div>
           <div id="fileLoudness" aria-labelledby="fileLoudnessLabel">
             <div class="sec-label" id="fileLoudnessLabel">原文件响度分析</div>
             <div class="file-loudness-results">
@@ -1097,6 +1159,7 @@ dialog.modal{color:var(--tx1);margin:auto}
               <div><span>真峰值</span><b id="lufsTp">—</b><small> dBTP</small></div>
               <div><span>LRA</span><b id="lufsLra">—</b><small> LU</small></div>
             </div>
+            <div id="fileChannelPeaks" class="meter-sub-peaks"></div>
             <span id="fileLoudnessStatus" role="status"></span>
           </div>
         </div>
@@ -1108,15 +1171,53 @@ dialog.modal{color:var(--tx1);margin:auto}
 
       <div class="insp-body hidden" id="aiPanel" role="tabpanel" aria-labelledby="tabAi">
         <div class="ai-panel">
-          <div class="ai-msgs" id="aiMsgs">
-
+          <div class="mcp-hub" id="mcpHubCard">
+            <div class="mcp-hub-head">
+              <span class="mcp-dot" id="mcpHubDot"></span>
+              <div class="mcp-hub-title">
+                <span id="mcpHubStatus">MCP 未开启</span>
+              </div>
+              <span class="mcp-lock-tag" title="原始音频样本严格只读，AI 仅可整理库数据与安全导出">原样本只读</span>
+              <button type="button" class="switch" id="mcpQuickToggle" role="switch" aria-checked="false" aria-label="一键启用 MCP"></button>
+            </div>
+            <div class="mcp-hub-sub" id="mcpHubSub">一键开启后，支持 Claude、Cursor、Codex、Antigravity 等任意 MCP 客户端直接接管检索、分类与导出。</div>
+            <div class="mcp-quick-row">
+              <button type="button" class="ghost-btn on" id="mcpAutoStage" aria-pressed="true" title="AI 挑选或渲染后自动在主界面展示">自动展示</button>
+              <button type="button" class="ghost-btn" id="mcpConfigToggle" aria-expanded="false">连接配置 ▾</button>
+              <button type="button" class="ghost-btn" id="mcpExportDirBtn" title="设置 AI 默认导出目录">导出目录</button>
+            </div>
+            <div class="mcp-scope-row">
+              <label for="mcpFolderScope">检索范围</label>
+              <select id="mcpFolderScope" aria-label="AI 检索文件夹范围">
+                <option value="__follow__">跟随当前目录</option>
+                <option value="__all__">全部目录</option>
+              </select>
+            </div>
+            <div class="mcp-config-box hidden" id="mcpConfigBox">
+              <div class="mcp-format-tabs" id="mcpFormatTabs" role="tablist" aria-label="MCP 客户端配置格式">
+                <button type="button" class="on" data-fmt="json">通用 JSON</button>
+                <button type="button" data-fmt="claude_code">Claude Code</button>
+                <button type="button" data-fmt="toml">Codex</button>
+                <button type="button" data-fmt="command">命令行</button>
+              </div>
+              <pre class="mcp-config-code" id="mcpConfigPreview"></pre>
+              <div class="mcp-config-actions">
+                <button type="button" class="pill-btn solid" id="mcpCopyConfig">复制配置</button>
+                <button type="button" class="ghost-btn" id="mcpManageClients">客户端管理</button>
+              </div>
+            </div>
+            <div class="mcp-activity hidden" id="mcpActivityBox" aria-label="MCP 实时动态"></div>
           </div>
 
+          <div class="ai-chat-head">
+            <span class="sec-label">API 对话</span>
+            <button type="button" class="ghost-btn" id="btnAiApiSettings">API 设置</button>
+          </div>
+          <div class="ai-msgs" id="aiMsgs"></div>
           <div class="ai-input">
-            <input id="aiInput" type="text" placeholder="描述你想要的音效，例如：噼里啪啦的篝火声" aria-label="AI 检索输入">
+            <input id="aiInput" type="text" placeholder="描述想要的音效，在当前范围快速检索…" aria-label="AI 检索输入">
             <button class="icon-btn" id="aiSend" aria-label="发送"><svg width="13" height="13" viewBox="0 0 14 14" fill="none"><path d="M1.5 7h11M8.5 3l4 4-4 4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
           </div>
-          <div class="ai-note">助手使用已配置的服务。素材检索在本机执行。</div>
         </div>
       </div>
       <div class="insp-body hidden" id="groupsPanel" role="tabpanel" aria-labelledby="tabGroups">
@@ -1158,13 +1259,20 @@ dialog.modal{color:var(--tx1);margin:auto}
           <div class="ch"><div class="ch-meter"><i id="chL"></i><b id="chPL"></b></div><span>L</span></div>
           <div class="ch"><div class="ch-meter"><i id="chR"></i><b id="chPR"></b></div><span>R</span></div>
         </div>
+        <div class="wave-axis" id="waveAxis" data-channels="0" aria-hidden="true">
+          <div class="wave-axis-cap"></div>
+          <div class="wave-axis-lanes">
+            <span class="wave-lane-tag" id="waveLaneTop">L</span>
+            <span class="wave-lane-tag" id="waveLaneBottom">R</span>
+          </div>
+          <div class="wave-axis-cap"></div>
+        </div>
         <div class="wave-wrap">
           <div class="wave-gesture">
             <div class="wave-strip"><button class="range-handle hidden" id="dragRange" aria-label="拖出选区"><span id="dragRangeLabel"></span></button></div>
             <div class="wave-plot"><canvas id="wave" aria-label="波形与选区" tabindex="0"></canvas><span id="waveformStatus" role="status"></span></div>
             <div class="wave-strip"><button class="range-handle hidden" id="moveRange" aria-label="移动选区" title="移动选区"><span aria-hidden="true">⠿</span></button></div>
           </div>
-          <div class="wave-times"><span id="wIn"></span><span id="wSel"></span><span id="wOut"></span></div>
         </div>
       </div>
     </section>
@@ -1250,18 +1358,17 @@ dialog.modal{color:var(--tx1);margin:auto}
         <section class="settings-page hidden" id="settings-automation">
           <fieldset class="settings-group">
             <legend>自动化与 MCP</legend>
-            <p class="sub">先在本机检索初筛，再将少量真实音频交给接入客户端听辨；确认素材与区间后处理并导出。使用时需保持 SoundBot 开启。</p>
+            <p class="sub">开放通用 MCP 协议给 Claude、Cursor、Codex、Antigravity 等任意 AI 客户端：支持自主浏览目录、检索、分类整理、实时主界面展示与安全自由导出。原始音效文件严格只读，绝不被修改。</p>
             <div class="set-row"><label class="automation-toggle"><input type="checkbox" id="automationEnabled"><span>启用自动化访问</span></label></div>
-            <div class="set-row"><label for="automationClientName">客户端名称</label><input type="text" id="automationClientName" value="Codex" maxlength="80"></div>
+            <div class="set-row"><label for="automationClientName">客户端名称</label><input type="text" id="automationClientName" value="SoundBot MCP" maxlength="80"></div>
             <p class="sub">允许访问的音效库</p>
             <div id="automationLibraries" class="automation-libraries"></div>
-            <p class="sub">允许导出的目录</p>
+            <p class="sub">常用导出目录（可选，AI 也可自由导出至任意非音效库目录）</p>
             <div id="automationDirectories" class="automation-directories"></div>
             <div class="set-row"><button class="ghost-btn" id="automationAddDirectory">添加导出目录</button><button class="pill-btn" id="automationCreate">授权客户端</button></div>
-            <p class="sub">默认每次检索 20 条，可继续翻页；试听每批最多 3 条，默认每条 6 秒，每个工作流默认 60 秒音频预算。</p>
           </fieldset>
           <fieldset class="settings-group"><legend>已授权客户端</legend><div id="automationClients"></div></fieldset>
-          <fieldset class="settings-group"><legend>在 SoundBot 中查看</legend><div id="automationReviews"></div></fieldset>
+          <fieldset class="settings-group"><legend>最近 AI 展示记录</legend><div id="automationReviews"></div></fieldset>
         </section>
         <section class="settings-page" id="settings-general">
           <div class="set-row">
@@ -1380,7 +1487,7 @@ dialog.modal{color:var(--tx1);margin:auto}
             </details>
             <details>
               <summary>中间件与社区致谢</summary>
-              <p>中间件工作台支持 AudioMesh AAPI、Wwise WAAPI、FMOD Studio 和 CRI Atom Craft 工程联动。各中间件由用户自行安装，产品名称与商标归各权利人所有。</p>
+              <p>工作台支持 Wwise WAAPI、AudioMesh AAPI、FMOD Studio 和 CRI Atom Craft 工程联动。各中间件由用户自行安装，产品名称与商标归各权利人所有。</p>
               <p>感谢为 SoundBot 提供反馈、复现步骤和测试样例的用户，也感谢维护这些工具、文档和标准的开发者。</p>
               <div class="credit-links">
                 <button class="ghost-btn" type="button" data-credit-link="middleware">中间件文档与支持范围</button>

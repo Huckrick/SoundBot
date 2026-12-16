@@ -2,17 +2,60 @@
 
 use super::*;
 use anyhow::ensure;
+use sha2::{Digest, Sha256};
+use std::collections::VecDeque;
+use std::sync::{Arc, LazyLock, Mutex};
 
 const ATTACHED: c_int = 1 << 10;
 const TIMED_THUMBNAIL: c_int = 1 << 11;
 const MAX_ARTWORK: c_int = 8 * 1024 * 1024;
+const COVER_BLOB_CACHE_LIMIT: usize = 128;
 
 pub struct Cover {
     pub bytes: Vec<u8>,
     pub info: Value,
+    pub hash: String,
 }
 
-pub fn cover(path: &Path) -> Result<Option<Cover>> {
+type CoverBlobCache = Mutex<VecDeque<(String, Arc<Cover>)>>;
+
+static COVER_BLOBS: LazyLock<CoverBlobCache> = LazyLock::new(Mutex::default);
+
+fn cached_cover_blob(hash: &str) -> Option<Arc<Cover>> {
+    let mut cache = COVER_BLOBS
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    let pos = cache.iter().position(|(key, _)| key == hash)?;
+    let entry = cache.remove(pos)?;
+    let cover = Arc::clone(&entry.1);
+    cache.push_back(entry);
+    Some(cover)
+}
+
+fn store_cover_blob(hash: String, cover: Arc<Cover>) {
+    let mut cache = COVER_BLOBS
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    cache.retain(|(key, _)| key != &hash);
+    while cache.len() >= COVER_BLOB_CACHE_LIMIT {
+        cache.pop_front();
+    }
+    cache.push_back((hash, cover));
+}
+
+pub fn cover(path: &Path) -> Result<Option<Arc<Cover>>> {
+    // Fast-path for WAV files without an ID3 chunk: skip FFmpeg completely.
+    if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("wav"))
+        && let Ok(wave) = crate::wave::Wave::open(path)
+        && !wave
+            .chunks
+            .iter()
+            .any(|chunk| matches!(&chunk.id, b"ID3 " | b"id3 "))
+    {
+        return Ok(None);
+    }
     let Some(ff) = engine()? else {
         // Standalone WAV probing without FFmpeg does not inspect attachments.
         bail!("The native FFmpeg libraries are unavailable");
@@ -89,12 +132,23 @@ impl Drop for Decode<'_> {
     }
 }
 
-fn decode(ff: &Ffmpeg, stream: &Stream, front: bool, description: &str) -> Result<Cover> {
+fn decode(ff: &Ffmpeg, stream: &Stream, front: bool, description: &str) -> Result<Arc<Cover>> {
     let packet = &stream.attached_pic;
     ensure!(
         (1..=MAX_ARTWORK).contains(&packet.size) && !packet.data.is_null(),
         "Invalid artwork packet"
     );
+    // Deduplicate embedded pack artwork by raw packet SHA-256 BEFORE invoking
+    // FFmpeg image decoding, swscale, or PNG compression.
+    let raw_bytes = unsafe { std::slice::from_raw_parts(packet.data, packet.size as usize) };
+    let content_hash = format!("{:x}", Sha256::digest(raw_bytes));
+    let cache_key = format!(
+        "{content_hash}:{}:{description}",
+        u8::from(front)
+    );
+    if let Some(cached) = cached_cover_blob(&cache_key) {
+        return Ok(cached);
+    }
     let params = unsafe { stream.codec.as_ref() }.context("Missing artwork codec")?;
     let format = unsafe { CStr::from_ptr((ff.codec.avcodec_get_name)(params.codec)) };
     let format_name = match format.to_bytes() {
@@ -142,7 +196,9 @@ fn decode(ff: &Ffmpeg, stream: &Stream, front: bool, description: &str) -> Resul
         width > 0 && height > 0 && i64::from(width) * i64::from(height) <= 40_000_000,
         "Image is too large"
     );
-    let ratio = 480.0 / f64::from(width.max(height).max(480));
+    // 256px max edge is 3x Retina crisp for both list icons and the inspector preview
+    // while cutting pixel count & PNG encode time by ~3.5x vs 480px.
+    let ratio = 256.0 / f64::from(width.max(height).max(256));
     let target_width = (f64::from(width) * ratio).round().max(1.0) as c_int;
     let target_height = (f64::from(height) * ratio).round().max(1.0) as c_int;
     let rgba = unsafe { (ff.util.av_get_pix_fmt)(c"rgba".as_ptr()) };
@@ -195,11 +251,15 @@ fn decode(ff: &Ffmpeg, stream: &Stream, front: bool, description: &str) -> Resul
         let mut png = png::Encoder::new(&mut bytes, target_width as u32, target_height as u32);
         png.set_color(png::ColorType::Rgba);
         png.set_depth(png::BitDepth::Eight);
+        png.set_compression(png::Compression::Fast);
         png.write_header()?.write_image_data(&packed)?;
     }
-    Ok(Cover {
+    let cover = Arc::new(Cover {
         bytes,
         info: json!({"format":format_name,"width":width,"height":height,
         "size":packet.size,"role":front.then_some(3),"description":description}),
-    })
+        hash: content_hash,
+    });
+    store_cover_blob(cache_key, Arc::clone(&cover));
+    Ok(cover)
 }

@@ -259,10 +259,15 @@ impl Assistant {
                 .chars()
                 .take(300)
                 .collect();
+                let folder = payload["folder"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
                 if payload["catalog_view"] == true {
                     let _ = send(
                         &sender,
-                        json!({"type":"catalog_query","query":effective,"project_id":project}),
+                        json!({"type":"catalog_query","query":effective,"project_id":project,"folder":folder}),
                     )
                     .await;
                 } else {
@@ -273,7 +278,7 @@ impl Assistant {
                     .await;
                     let limit = payload["top_k"].as_i64().unwrap_or(20).clamp(1, 100);
                     let work = tokio::task::spawn_blocking(move || {
-                        let page = catalog.find(&project, &Search{q:effective,limit:Some(limit),include_total:Some(false),..Search::default()})?;
+                        let page = catalog.find(&project, &Search{q:effective,folder,limit:Some(limit),include_total:Some(false),..Search::default()})?;
                         let results: Vec<_> = page["files"].as_array().into_iter().flatten().cloned().map(|mut item| {
                             item["file_path"] = item["path"].clone();
                             item["file_id"] = item["id"].clone();

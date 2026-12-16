@@ -3,20 +3,43 @@
 use std::collections::HashMap;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::search_text::{is_cjk, is_word, normalize};
-use crate::sqlite::{Connection, Parameter::*};
+use crate::sqlite::{Connection, Parameter::*, PooledConnection, ReadPool};
+
+const CACHE_MAX_PROJECTS: usize = 16;
+
+#[derive(Default)]
+struct CatalogCache {
+    version: Option<(u64, i64)>,
+    projects: Option<Value>,
+    facets: HashMap<String, Value>,
+    root_folders: HashMap<String, Value>,
+}
+
+impl CatalogCache {
+    fn sync_version(&mut self, version: (u64, i64)) -> bool {
+        if self.version.is_none_or(|current| version > current) {
+            self.version = Some(version);
+            self.projects = None;
+            self.facets.clear();
+            self.root_folders.clear();
+        }
+        self.version == Some(version)
+    }
+}
 
 #[derive(Clone)]
 pub struct Catalog {
-    database: PathBuf,
+    pool: ReadPool,
     audio_root: Option<PathBuf>,
     ucs: Arc<crate::ucs::Workbook>,
+    cache: Arc<Mutex<CatalogCache>>,
 }
 
 #[derive(Clone, Default, Deserialize)]
@@ -114,9 +137,10 @@ impl Catalog {
             "Expected a snapshot and an audio directory"
         );
         let catalog = Self {
-            database,
+            pool: ReadPool::new(database),
             audio_root: Some(audio_root),
             ucs: Arc::default(),
+            cache: Arc::default(),
         };
         let db = catalog.connect()?;
         let version = db.query(
@@ -137,18 +161,30 @@ impl Catalog {
 
     pub fn live(database: &Path, ucs: Arc<crate::ucs::Workbook>) -> Self {
         Self {
-            database: database.to_owned(),
+            pool: ReadPool::new(database.to_owned()),
             audio_root: None,
             ucs,
+            cache: Arc::default(),
         }
     }
 
-    pub(crate) fn connect(&self) -> Result<Connection> {
-        Connection::open(&self.database)
+    pub(crate) fn connect(&self) -> Result<PooledConnection> {
+        self.pool.get()
     }
 
     pub fn projects(&self) -> Result<Value> {
+        if let Ok(version) = self.pool.data_version() {
+            let mut cache = self
+                .cache
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            cache.sync_version(version);
+            if let Some(cached) = &cache.projects {
+                return Ok(cached.clone());
+            }
+        }
         let db = self.connect()?;
+        let version = self.pool.data_version().ok();
         let projects = rows(db.query(
             "SELECT json_object('id',p.id,'name',p.name,'description',p.description,
               'created_at',p.created_at,'updated_at',p.updated_at,
@@ -156,7 +192,17 @@ impl Catalog {
              FROM projects p ORDER BY p.updated_at DESC",
             &[],
         )?)?;
-        Ok(json!({"total":projects.len(),"projects":projects}))
+        let payload = json!({"total":projects.len(),"projects":projects});
+        if let Some(version) = version {
+            let mut cache = self
+                .cache
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            if cache.sync_version(version) {
+                cache.projects = Some(payload.clone());
+            }
+        }
+        Ok(payload)
     }
 
     pub fn project_exists(&self, project: &str) -> Result<bool> {
@@ -210,16 +256,147 @@ impl Catalog {
     }
 
     pub fn folders(&self, project: &str, folder: Option<String>) -> Result<Value> {
-        catalog_view(&self.connect()?, project, View::Folders { folder })
+        if folder.is_none()
+            && let Ok(version) = self.pool.data_version()
+        {
+            let mut cache = self
+                .cache
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            cache.sync_version(version);
+            if let Some(cached) = cache.root_folders.get(project) {
+                return Ok(cached.clone());
+            }
+        }
+        let is_root = folder.is_none();
+        let version = if is_root {
+            self.pool.data_version().ok()
+        } else {
+            None
+        };
+        let db = self.connect()?;
+        let result = catalog_view(&db, project, View::Folders { folder })?;
+        if let Some(version) = version {
+            let mut cache = self
+                .cache
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            if cache.sync_version(version) {
+                if cache.root_folders.len() >= CACHE_MAX_PROJECTS {
+                    cache.root_folders.clear();
+                }
+                cache
+                    .root_folders
+                    .insert(project.to_owned(), result.clone());
+            }
+        }
+        Ok(result)
+    }
+
+    pub fn search_folders(&self, project: &str, query: &str) -> Result<Value> {
+        let needle = query.trim().to_lowercase();
+        if needle.is_empty() {
+            return self.folders(project, None);
+        }
+        let db = self.connect()?;
+        db.read_transaction(|| {
+            let registered = sources(&db, project)?;
+            let root_keys: Vec<String> = registered
+                .iter()
+                .map(|(key, _)| key.trim_end_matches('/').to_owned())
+                .collect();
+            let leaf_counts: Vec<(String, i64)> = db.query_map(
+                "SELECT soundbot_parent(canonical_path) AS folder, count(*)
+                 FROM files
+                 WHERE project_id = ?
+                 GROUP BY soundbot_parent(canonical_path)",
+                &[Text(project)],
+                |row| Ok((row.text(0)?, row.integer(1).unwrap_or(0))),
+            )?;
+            let mut totals: HashMap<String, i64> = HashMap::new();
+            for (folder, count) in leaf_counts {
+                let normalized = folder.trim_end_matches('/');
+                if normalized.is_empty() {
+                    continue;
+                }
+                let root_limit = root_keys
+                    .iter()
+                    .filter(|root| {
+                        normalized == root.as_str()
+                            || normalized
+                                .strip_prefix(root.as_str())
+                                .is_some_and(|rest| rest.starts_with('/'))
+                    })
+                    .map(String::len)
+                    .max();
+                let mut current = normalized;
+                loop {
+                    *totals.entry(current.to_owned()).or_insert(0) += count;
+                    let Some(min_len) = root_limit else {
+                        break;
+                    };
+                    if current.len() <= min_len {
+                        break;
+                    }
+                    let Some(slash) = current.rfind('/') else {
+                        break;
+                    };
+                    let parent = &current[..slash];
+                    if parent.len() < min_len {
+                        break;
+                    }
+                    current = parent;
+                }
+            }
+            for (key, source) in &registered {
+                let normalized = key.trim_end_matches('/');
+                if let Some(count) = source["count"].as_i64() {
+                    totals.entry(normalized.to_owned()).or_insert(count);
+                }
+            }
+            let match_path = needle.contains('/') || needle.contains('\\');
+            let path_needle = needle.replace('\\', "/");
+            let mut matches: Vec<(u8, i64, String)> = Vec::new();
+            for (path, count) in totals {
+                let leaf = path.rsplit('/').next().unwrap_or(&path);
+                let leaf_lower = leaf.to_lowercase();
+                let rank = if leaf_lower == needle {
+                    0
+                } else if leaf_lower.starts_with(&needle) {
+                    1
+                } else if leaf_lower.contains(&needle) {
+                    2
+                } else if match_path && path.to_lowercase().contains(&path_needle) {
+                    3
+                } else {
+                    continue;
+                };
+                matches.push((rank, count, path));
+            }
+            matches.sort_by(|a, b| {
+                a.0.cmp(&b.0)
+                    .then_with(|| b.1.cmp(&a.1))
+                    .then_with(|| a.2.to_lowercase().cmp(&b.2.to_lowercase()))
+            });
+            matches.truncate(80);
+            Ok(Value::Array(
+                matches
+                    .into_iter()
+                    .map(|(_, count, path)| json!({"path": path, "count": count}))
+                    .collect(),
+            ))
+        })
     }
 
     pub fn sources(&self, project: &str) -> Result<Value> {
-        catalog_view(&self.connect()?, project, View::Sources)
+        let db = self.connect()?;
+        catalog_view(&db, project, View::Sources)
     }
 
     pub fn asset_groups(&self, project: &str, file_id: &str) -> Result<Value> {
+        let db = self.connect()?;
         catalog_view(
-            &self.connect()?,
+            &db,
             project,
             View::Groups {
                 file_id: file_id.to_owned(),
@@ -228,11 +405,22 @@ impl Catalog {
     }
 
     pub fn facets(&self, project: &str) -> Result<Value> {
+        if let Ok(version) = self.pool.data_version() {
+            let mut cache = self
+                .cache
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            cache.sync_version(version);
+            if let Some(cached) = cache.facets.get(project) {
+                return Ok(cached.clone());
+            }
+        }
         let db = self.connect()?;
-        db.read_transaction(|| {
+        let version = self.pool.data_version().ok();
+        let result = db.read_transaction(|| {
             let tags = rows(db.query("WITH tags AS (
                 SELECT t.value AS name,count(*) AS count
-                FROM files f,json_each(f.tags) t WHERE f.project_id=? GROUP BY t.value
+                FROM files f,json_each(f.tags) t WHERE f.project_id=? AND f.tags IS NOT NULL AND f.tags<>'[]' AND f.tags<>'' GROUP BY t.value
             ), placed AS (
                 SELECT tags.name,tags.count,a.folder_id FROM tags
                 LEFT JOIN library_tag_folder_tags a ON a.project_id=? AND a.tag=tags.name
@@ -246,9 +434,10 @@ impl Catalog {
                 FROM library_tag_folders WHERE project_id=? ORDER BY name_key",
                 &[Text(project)],
             )?)?;
-            let categories = rows(db.query("SELECT json_object('name',soundbot_filename_category(filename),'count',count(*))
-                FROM files WHERE project_id=? AND soundbot_filename_category(filename)<>''
-                GROUP BY soundbot_filename_category(filename) ORDER BY soundbot_filename_category(filename)", &[Text(project)])?)?;
+            let categories = rows(db.query("WITH categorized AS (
+                SELECT soundbot_filename_category(filename) AS name FROM files WHERE project_id=?
+            ) SELECT json_object('name',name,'count',count(*))
+                FROM categorized WHERE name<>'' GROUP BY name ORDER BY name", &[Text(project)])?)?;
             let ucs = rows(db.query(
                 "SELECT json_object('name',ucs,'count',count(*))
                 FROM files WHERE project_id=? AND ucs<>'' GROUP BY ucs ORDER BY ucs",
@@ -260,12 +449,26 @@ impl Catalog {
             Ok(
                 json!({"tags":tags,"groups":groups,"tag_folders":tag_folders,"ucs":ucs,"filename_categories":categories}),
             )
-        })
+        })?;
+        if let Some(version) = version {
+            let mut cache = self
+                .cache
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            if cache.sync_version(version) {
+                if cache.facets.len() >= CACHE_MAX_PROJECTS {
+                    cache.facets.clear();
+                }
+                cache.facets.insert(project.to_owned(), result.clone());
+            }
+        }
+        Ok(result)
     }
 
     pub fn item(&self, project: &str, asset: &str) -> Result<Option<Value>> {
+        let db = self.connect()?;
         let page = find(
-            &self.connect()?,
+            &db,
             &CatalogRequest {
                 project: project.to_owned(),
                 expression: String::new(),
@@ -294,11 +497,15 @@ impl Catalog {
         let result = self.connect()?.query_map(
             "SELECT path,canonical_path FROM files WHERE project_id=? AND file_uuid=? AND missing=0",
             &[Text(project), Text(id)],
-            |row| Ok((row.text(0)?,row.text(1)?)),
+            |row| Ok((row.text(0)?, row.text(1)?)),
         )?;
         let Some((raw, identity)) = result.first() else {
             return Ok(None);
         };
+        self.resolve_allowed_path(raw, identity)
+    }
+
+    pub(crate) fn resolve_allowed_path(&self, raw: &str, identity: &str) -> Result<Option<PathBuf>> {
         let Ok(path) = Path::new(raw).canonicalize() else {
             return Ok(None);
         };
@@ -512,8 +719,7 @@ fn find_in_snapshot(db: &Connection, request: &CatalogRequest) -> Result<Value> 
     } else {
         ""
     };
-    let mut filter = String::new();
-    if let Some((value, row_id)) = &cursor {
+    let cursor_param = if let Some((value, row_id)) = &cursor {
         let parameter = match value {
             Value::String(value)
                 if !collation.is_empty()
@@ -529,16 +735,76 @@ fn find_in_snapshot(db: &Connection, request: &CatalogRequest) -> Result<Value> 
             }
             _ => anyhow::bail!("Invalid catalog cursor"),
         };
-        filter = format!("WHERE (page_key{collation}, row_id) {compare} (?,?)");
+        Some((parameter, *row_id))
+    } else {
+        None
+    };
+
+    // Defer building the 20-field JSON row payload until AFTER sorting and
+    // LIMIT/OFFSET so large libraries never allocate JSON for discarded rows.
+    let sql = if expression.is_empty() {
+        let mut page_predicates = predicates;
+        let inclusive = if direction == "ASC" { ">=" } else { "<=" };
+        let cursor_clause = if let Some((parameter, row_id)) = cursor_param {
+            if key == "f.id"
+                && matches!(parameter, Integer(val) if val == row_id)
+            {
+                parameters.push(Integer(row_id));
+                Some(format!("f.id {compare} ?"))
+            } else {
+                // Adding the inclusive leading-column bound lets SQLite perform an
+                // O(log N) covering index seek for COLLATE NOCASE and expression indexes.
+                parameters.push(parameter);
+                parameters.push(parameter);
+                parameters.push(Integer(row_id));
+                Some(format!(
+                    "{key}{collation} {inclusive} ? AND ({key}{collation}, f.id) {compare} (?, ?)"
+                ))
+            }
+        } else {
+            None
+        };
+        if let Some(clause) = cursor_clause.as_deref() {
+            page_predicates.push(clause);
+        }
+        let page_predicate = page_predicates.join(" AND ");
+        format!(
+            "SELECT {FILE} AS item, 0.0 AS rank, f.duration AS duration FROM (
+                SELECT f.id AS row_id, {key} AS page_key
+                FROM {source} WHERE {page_predicate}
+                ORDER BY {key}{collation} {direction}, f.id {direction}
+                LIMIT ? OFFSET ?
+            ) page
+            JOIN files f ON f.id = page.row_id
+            ORDER BY page.page_key{collation} {direction}, page.row_id {direction}"
+        )
+    } else if let Some((parameter, row_id)) = cursor_param {
         parameters.push(parameter);
-        parameters.push(Integer(*row_id));
-    }
-    let sql = format!(
-        "SELECT item,rank,duration FROM (
-            SELECT {FILE} AS item,{key} AS page_key,f.id AS row_id,{score} AS rank,f.duration AS duration
-            FROM {source} WHERE {predicate}
-            ) {filter} ORDER BY page_key{collation} {direction},row_id {direction} LIMIT ? OFFSET ?"
-        );
+        parameters.push(Integer(row_id));
+        format!(
+            "SELECT {FILE} AS item, page.page_key AS rank, f.duration AS duration FROM (
+                SELECT row_id, page_key FROM (
+                    SELECT f.id AS row_id, {score} AS page_key
+                    FROM {source} WHERE {predicate}
+                ) WHERE (page_key, row_id) {compare} (?, ?)
+                ORDER BY page_key {direction}, row_id {direction}
+                LIMIT ? OFFSET ?
+            ) page
+            JOIN files f ON f.id = page.row_id
+            ORDER BY page.page_key {direction}, page.row_id {direction}"
+        )
+    } else {
+        format!(
+            "SELECT {FILE} AS item, page.page_key AS rank, f.duration AS duration FROM (
+                SELECT f.id AS row_id, {score} AS page_key
+                FROM {source} WHERE {predicate}
+                ORDER BY page_key {direction}, row_id {direction}
+                LIMIT ? OFFSET ?
+            ) page
+            JOIN files f ON f.id = page.row_id
+            ORDER BY page.page_key {direction}, page.row_id {direction}"
+        )
+    };
     parameters.push(Integer(limit + 1));
     parameters.push(Integer(i64::from(request.offset)));
     // Keep the exact SQLite double values for response and cursor comparisons.

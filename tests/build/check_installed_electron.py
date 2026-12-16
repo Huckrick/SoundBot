@@ -621,7 +621,7 @@ def _renderer_smoke_expression(
   const wwiseTab = document.querySelector('[data-ws="wwise"]');
   wwiseTab.click();
   await until(() => wwiseTab.getAttribute('aria-selected') === 'true', 'middleware workspace');
-  if (wwiseTab.textContent !== SoundBotI18n.t('中间件工作台')) throw new Error('middleware workspace label missing');
+  if (wwiseTab.textContent !== SoundBotI18n.t('工作台')) throw new Error('workbench label missing');
   const hostSelector = document.getElementById('middlewareHost');
   const expectedHosts = {expected_hosts};
   const actualHosts = [...hostSelector.options].map(option => option.value);

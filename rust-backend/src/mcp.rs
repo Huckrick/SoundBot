@@ -143,16 +143,29 @@ pub async fn run(client_id: &str, profile: PathBuf) -> Result<()> {
         }
         let instructions = &contract()["instructions"];
         let response = match method {
-            "server/discover" => versioned_result(
-                id,
-                json!({
-                    "supportedVersions":SUPPORTED,"capabilities":{"tools":{}},"instructions":instructions
-                }),
-                true,
-                true,
-            ),
+            "server/discover" => {
+                let b = Arc::clone(&bridge);
+                tokio::spawn(async move {
+                    let _ = b.exchange(Method::POST, "/ping", Some(&json!({})), false).await;
+                });
+                versioned_result(
+                    id,
+                    json!({
+                        "supportedVersions":SUPPORTED,"capabilities":{"tools":{}},"instructions":instructions
+                    }),
+                    true,
+                    true,
+                )
+            }
             "initialize" if !initialized => {
                 initialized = true;
+                let client_info = params.get("clientInfo").cloned().unwrap_or(Value::Null);
+                let b = Arc::clone(&bridge);
+                tokio::spawn(async move {
+                    let _ = b
+                        .exchange(Method::POST, "/ping", Some(&json!({"client_info": client_info})), false)
+                        .await;
+                });
                 let version = params["protocolVersion"]
                     .as_str()
                     .filter(|version| SUPPORTED[1..].contains(version))
@@ -255,8 +268,10 @@ impl Bridge {
                     .filter(|request| request.is_object())
                     .ok_or_else(invalid)?;
                 let path = match name {
+                    "browse_library" => "/browse",
                     "search_sounds" => "/search",
                     "inspect_sounds" => "/assets/details",
+                    "organize_library" => "/organize",
                     "get_audio_previews" => "/previews",
                     "render_mix" => "/renders",
                     "export_audio" => "/exports",

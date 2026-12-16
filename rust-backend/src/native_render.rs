@@ -518,9 +518,28 @@ pub(crate) fn stage_publish(
     write: impl FnOnce(&mut fs::File) -> Result<()>,
     check: impl FnOnce() -> Result<()>,
 ) -> Result<Value> {
+    stage_publish_ext(directory, stem, "wav", write, check)
+}
+
+pub(crate) fn stage_publish_ext(
+    directory: &Path,
+    stem: &str,
+    extension: &str,
+    write: impl FnOnce(&mut fs::File) -> Result<()>,
+    check: impl FnOnce() -> Result<()>,
+) -> Result<Value> {
+    let ext: String = extension
+        .trim_start_matches('.')
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric())
+        .take(12)
+        .map(|ch| ch.to_ascii_lowercase())
+        .collect();
+    let ext = if ext.is_empty() { "wav" } else { ext.as_str() };
+    let suffix = format!(".{ext}");
     let stem = stem
-        .get(..stem.len().saturating_sub(4))
-        .filter(|_| stem.to_ascii_lowercase().ends_with(".wav"))
+        .get(..stem.len().saturating_sub(suffix.len()))
+        .filter(|_| stem.to_ascii_lowercase().ends_with(&suffix))
         .unwrap_or(stem);
     let cleaned: String = stem
         .chars()
@@ -548,9 +567,9 @@ pub(crate) fn stage_publish(
         check()?;
         for index in 0..1_000 {
             let name = if index == 0 {
-                format!("{stem}.wav")
+                format!("{stem}.{ext}")
             } else {
-                format!("{stem} ({index}).wav")
+                format!("{stem} ({index}).{ext}")
             };
             let target = directory.join(&name);
             match fs::hard_link(&staging_path, &target) {

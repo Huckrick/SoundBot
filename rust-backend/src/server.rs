@@ -76,11 +76,12 @@ impl Server {
         if native_runtime() == "rust-native" {
             crate::ffmpeg::require_runtime()?;
         }
-        let mut server = Self::new(
-            Catalog::live(library.database(), library.ucs.clone()),
-            token,
-        )?;
-        server.automation = Some(crate::automation::Automation::start(library.clone())?);
+        let catalog = Catalog::live(library.database(), library.ucs.clone());
+        let mut server = Self::new(catalog.clone(), token)?;
+        server.automation = Some(crate::automation::Automation::start(
+            library.clone(),
+            catalog,
+        )?);
         server.native = Some(Native::start(library)?);
         Ok(server)
     }
@@ -317,11 +318,17 @@ fn route(catalog: &Catalog, uri: &hyper::Uri, headers: &hyper::HeaderMap, head: 
             }
         }
         ["", "api", "v1", "projects", project, "catalog", "folders"] => {
-            let folder = parameters(uri)["folder"]
+            let params = parameters(uri);
+            let query = params["q"].as_str().map(str::trim).filter(|q| !q.is_empty());
+            let folder = params["folder"]
                 .as_str()
                 .map(|path| path.replace('\\', "/"));
             match catalog.project_exists(project) {
-                Ok(true) => catalog.folders(project, folder),
+                Ok(true) => match query {
+                    Some(q) if q.chars().count() <= 200 => catalog.search_folders(project, q),
+                    Some(_) => return invalid_request(),
+                    None => catalog.folders(project, folder),
+                },
                 Ok(false) => return missing_project(),
                 Err(error) => Err(error),
             }

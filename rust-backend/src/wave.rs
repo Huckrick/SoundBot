@@ -154,7 +154,10 @@ impl Wave {
             !large || chunks.first().is_some_and(|chunk| chunk.id == *b"ds64"),
             "RF64/BW64 requires a ds64 header"
         );
-        let complete = declared_end == length && position == length;
+        // Commercial WAV writers often append a 1-byte RIFF even-alignment pad
+        // after an odd-sized trailing chunk (e.g. an ID3 metadata chunk).
+        let padded_end = declared_end.saturating_add(declared_end % 2);
+        let complete = (declared_end == length || padded_end == length) && position == declared_end;
         Ok(Self {
             reader,
             chunks,
@@ -247,4 +250,52 @@ pub fn le_u32(bytes: &[u8], offset: usize) -> u32 {
 
 pub fn le_u64(bytes: &[u8], offset: usize) -> u64 {
     u64::from_le_bytes(bytes[offset..offset + 8].try_into().expect("64-bit field"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wave_accepts_odd_trailing_id3_chunk_with_riff_pad_byte() {
+        let dir = std::env::temp_dir().join(format!("soundbot-wave-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("odd_id3.wav");
+        // Build a minimal 16-bit mono WAV + 5-byte odd "ID3 " chunk + 1 RIFF pad byte.
+        let mut bytes = Vec::new();
+        let fmt_chunk: [u8; 16] = [
+            1, 0, // PCM
+            1, 0, // mono
+            0x80, 0xbb, 0, 0, // 48000 Hz
+            0x00, 0x77, 1, 0, // byte rate
+            2, 0, // block align
+            16, 0, // 16-bit
+        ];
+        let pcm_data = [0_u8; 32];
+        let id3_payload = b"ID3\x03\x00"; // odd length: 5 bytes
+        let riff_payload_size: u32 = 4 + 8 + 16 + 8 + 32 + 8 + 5; // odd!
+        bytes.extend_from_slice(b"RIFF");
+        bytes.extend_from_slice(&riff_payload_size.to_le_bytes());
+        bytes.extend_from_slice(b"WAVE");
+        bytes.extend_from_slice(b"fmt ");
+        bytes.extend_from_slice(&(fmt_chunk.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&fmt_chunk);
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&(pcm_data.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&pcm_data);
+        bytes.extend_from_slice(b"ID3 ");
+        bytes.extend_from_slice(&(id3_payload.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(id3_payload);
+        bytes.push(0); // standard trailing RIFF even-alignment pad byte
+        std::fs::write(&path, &bytes).unwrap();
+
+        let mut wave = Wave::open(&path).unwrap();
+        assert!(wave.complete, "odd-padded WAV should be recognized as complete");
+        let (fmt, data) = wave.pcm().unwrap();
+        assert_eq!(fmt.rate, 48_000);
+        assert_eq!(fmt.channels, 1);
+        assert_eq!(data.size, 32);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

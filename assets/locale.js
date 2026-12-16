@@ -11,7 +11,7 @@
         Object.freeze({ id: 'pt-BR', name: 'Português (Brasil)' }),
         Object.freeze({ id: 'es', name: 'Español' })
     ]);
-    const defaultLocale = 'zh-CN';
+    const defaultLocale = 'en';
     const columns = ['zh-CN', 'en', 'zh-TW', 'ja', 'pt-BR', 'es'];
     const messages = new Map(rows.map(row => [row[0], row]));
     const has = key => messages.has(key);
@@ -33,8 +33,17 @@
         }
     }
 
+    function resolve(candidates) {
+        const list = Array.isArray(candidates) ? candidates : [candidates];
+        for (const candidate of list) {
+            const matched = normalize(candidate);
+            if (matched) return matched;
+        }
+        return defaultLocale;
+    }
+
     function create(value) {
-        const locale = normalize(value) || defaultLocale;
+        const locale = (Array.isArray(value) ? resolve(value) : normalize(value)) || defaultLocale;
         const column = columns.indexOf(locale);
         const number = new Intl.NumberFormat(locale);
         const date = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'medium' });
@@ -53,5 +62,5 @@
         });
     }
 
-    return Object.freeze({ languages, defaultLocale, normalize, create, has });
+    return Object.freeze({ languages, defaultLocale, normalize, resolve, create, has });
 });

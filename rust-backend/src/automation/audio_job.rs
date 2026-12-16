@@ -12,7 +12,9 @@ use hyper::{
 };
 
 use super::*;
-use crate::native_render::{automation_excerpt, automation_mix, fingerprint, stage_publish};
+use crate::native_render::{
+    automation_excerpt, automation_mix, fingerprint, stage_publish, stage_publish_ext,
+};
 use crate::sqlite::Parameter;
 
 const MAX_PREVIEW_BYTES: usize = 6 * 1024 * 1024;
@@ -70,22 +72,61 @@ impl Service {
                 "automation_render"
             }
             "exports" => {
-                hex_field(payload, "result_id")?;
-                hex_field(payload, "directory_id")?;
+                let has_result = payload["result_id"].is_string();
+                let has_asset = payload["asset_id"].is_string();
+                if has_result == has_asset {
+                    return Err(invalid());
+                }
+                if has_result {
+                    hex_field(payload, "result_id")?;
+                } else {
+                    field(payload, "asset_id", 64)?;
+                }
+                if payload["directory_id"].is_string() {
+                    hex_field(payload, "directory_id")?;
+                } else if payload["output_dir"].is_string() {
+                    let raw = field(payload, "output_dir", 32768)?;
+                    if !Path::new(raw).is_absolute() {
+                        return Err(invalid());
+                    }
+                }
                 "automation_export"
             }
             _ => return Err(invalid()),
         };
-        let workflow = hex_field(payload, "workflow_id")?;
+        let requested_workflow = payload["workflow_id"]
+            .as_str()
+            .filter(|s| !s.is_empty());
+        if let Some(id) = requested_workflow
+            && !security::valid_hex(id, 32)
+        {
+            return Err(invalid());
+        }
+        if kind == "automation_preview" && requested_workflow.is_none() {
+            return Err(invalid());
+        }
         let data = payload.to_string();
         let hash = security::digest(serde_json::to_vec(&(kind, payload))?.as_slice());
         let key = if kind == "automation_preview" {
             security::id()
+        } else if let Some(explicit) = payload["idempotency_key"].as_str().filter(|s| !s.is_empty())
+        {
+            if explicit.chars().count() > 128 || explicit.contains('\0') {
+                return Err(invalid());
+            }
+            explicit.to_owned()
         } else {
-            field(payload, "idempotency_key", 128)?.to_owned()
+            security::id()
         };
         let job = db.transaction(|| {
-            let workflow_data = self.workflow(db, client, workflow)?;
+            let workflow = if let Some(id) = requested_workflow {
+                let workflow_data = self.workflow(db, client, id)?;
+                (id.to_owned(), field(&workflow_data, "project_id", 128)?.to_owned())
+            } else {
+                let project = self.resolve_library(client, payload["library_id"].as_str())?;
+                let id = self.ensure_workflow(db, client, None, &project, 120.0, &json!({}))?;
+                (id, project)
+            };
             self.client(db, &client.id)?;
             if let Some(previous) = one(db,"SELECT json_object('id',job_id,'hash',request_hash)
                 FROM automation_jobs WHERE client_id=? AND request_key=?", &[Text(&client.id),Text(&key)])? {
@@ -99,11 +140,12 @@ impl Service {
             }
             let id = security::id();
             db.query("INSERT INTO jobs(id,project_id,kind,stage) VALUES(?,?,?,'queued')",
-                &[Text(&id),Text(field(&workflow_data,"project_id",128)?),Text(kind)])?;
+                &[Text(&id),Text(&workflow.1),Text(kind)])?;
             db.query("INSERT INTO automation_jobs(job_id,client_id,workflow_id,request_key,request_hash,payload)
-                VALUES(?,?,?,?,?,?)", &[Text(&id),Text(&client.id),Text(workflow),Text(&key),Text(&hash),Text(&data)])?;
+                VALUES(?,?,?,?,?,?)", &[Text(&id),Text(&client.id),Text(&workflow.0),Text(&key),Text(&hash),Text(&data)])?;
             Ok(id)
         })?;
+        self.touch_presence(client, kind, None);
         self.job(db, client, &job)
     }
 
@@ -531,29 +573,51 @@ impl Service {
         payload: &Value,
         check: impl Fn() -> Result<()>,
     ) -> Result<Value> {
-        let result = hex_field(payload, "result_id")?;
-        let artifact = self.artifact(db, Some(client), result)?;
-        if artifact["kind"] != "render" || artifact["workflow_id"] != workflow["id"] {
-            return Err(fault(
-                StatusCode::BAD_REQUEST,
-                "invalid_render",
-                "Export a completed render from this workflow",
-            ));
-        }
-        let directory = db
-            .query(
-                "SELECT path FROM automation_directories WHERE id=? AND client_id=?",
-                &[Text(hex_field(payload, "directory_id")?), Text(&client.id)],
-            )?
-            .pop()
-            .ok_or_else(|| {
+        let project = field(workflow, "project_id", 128)?;
+        let (directory, strict_match) = if let Some(dir_id) =
+            payload["directory_id"].as_str().filter(|s| !s.is_empty())
+        {
+            let dir = db
+                .query(
+                    "SELECT path FROM automation_directories WHERE id=? AND client_id=?",
+                    &[Text(dir_id), Text(&client.id)],
+                )?
+                .pop()
+                .ok_or_else(|| {
+                    fault(
+                        StatusCode::FORBIDDEN,
+                        "directory_forbidden",
+                        "Choose an authorized output directory",
+                    )
+                })?;
+            (PathBuf::from(dir), true)
+        } else if let Some(out_dir) = payload["output_dir"].as_str().filter(|s| !s.is_empty()) {
+            let candidate = PathBuf::from(out_dir);
+            if !candidate.is_absolute() {
+                return Err(invalid());
+            }
+            fs::create_dir_all(&candidate).map_err(|_| {
                 fault(
-                    StatusCode::FORBIDDEN,
-                    "directory_forbidden",
-                    "Choose an authorized output directory",
+                    StatusCode::BAD_REQUEST,
+                    "invalid_directory",
+                    "Cannot create or access the requested output directory",
                 )
             })?;
-        let directory = Path::new(&directory);
+            (candidate.canonicalize().unwrap_or(candidate), false)
+        } else {
+            let fallback = db
+                .query(
+                    "SELECT path FROM automation_directories WHERE client_id=? ORDER BY rowid LIMIT 1",
+                    &[Text(&client.id)],
+                )?
+                .pop()
+                .map(PathBuf::from);
+            match fallback {
+                Some(path) if path.is_dir() => (path, true),
+                _ => (self.default_export_dir()?, false),
+            }
+        };
+
         let verify_directory = || -> Result<()> {
             let physical = directory
                 .canonicalize()
@@ -563,23 +627,115 @@ impl Service {
                     fault(
                         StatusCode::CONFLICT,
                         "directory_changed",
-                        "Authorize this output directory again",
+                        "Output directory is no longer available",
                     )
                 })?;
-            if display_path(&physical)? != display_path(directory)? {
+            if strict_match && display_path(&physical)? != display_path(&directory)? {
                 return Err(fault(
                     StatusCode::CONFLICT,
                     "directory_changed",
                     "Authorize this output directory again",
                 ));
             }
+            // Iron Rule: never allow exports into registered library source directories.
+            if !strict_match && self.is_protected_library_dir(db, &physical)? {
+                return Err(fault(
+                    StatusCode::FORBIDDEN,
+                    "source_protected",
+                    "Cannot export into a registered sound library source directory; original samples are strictly read-only",
+                ));
+            }
             Ok(())
         };
         verify_directory()?;
+
+        // Direct non-destructive asset export shortcut (copies source bytes safely without modifying source).
+        if let Some(asset_id) = payload["asset_id"].as_str().filter(|s| !s.is_empty()) {
+            let item = self
+                .catalog
+                .item(project, asset_id)?
+                .ok_or_else(asset_unavailable)?;
+            let source_path = self
+                .catalog
+                .asset_path(project, asset_id)?
+                .ok_or_else(asset_unavailable)?;
+            let expected_fp = fingerprint(&source_path).map_err(|_| asset_unavailable())?;
+            let ext = source_path
+                .extension()
+                .and_then(|s| s.to_str())
+                .unwrap_or("wav");
+            let default_stem = item["filename"].as_str().unwrap_or("SoundBot_asset");
+            let name = payload["name"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(default_stem);
+            let final_file = stage_publish_ext(
+                &directory,
+                name,
+                ext,
+                |writer| {
+                    let mut input = fs::File::open(&source_path)?;
+                    let mut chunk = vec![0; 1024 * 1024];
+                    loop {
+                        check()?;
+                        let count = input.read(&mut chunk)?;
+                        if count == 0 {
+                            break;
+                        }
+                        writer.write_all(&chunk[..count])?;
+                    }
+                    Ok(())
+                },
+                || {
+                    check()?;
+                    verify_directory()?;
+                    if fingerprint(&source_path).map_err(|_| changed())? != expected_fp {
+                        return Err(changed());
+                    }
+                    Ok(())
+                },
+            )?;
+            let export_name = final_file["name"].as_str().unwrap_or(name).to_owned();
+            let export_path = final_file["path"].as_str().unwrap_or_default().to_owned();
+            self.record_activity(
+                client,
+                "export_audio",
+                format!("已导出「{export_name}」"),
+                json!({
+                    "library_id": project,
+                    "asset_id": asset_id,
+                    "export_path": export_path,
+                    "name": export_name,
+                }),
+            );
+            return Ok(json!({
+                "asset_id": asset_id,
+                "duration": item["duration"],
+                "sample_rate": item["sample_rate"],
+                "channels": item["channels"],
+                "path": final_file["path"],
+                "name": final_file["name"],
+            }));
+        }
+
+        let result = hex_field(payload, "result_id")?;
+        let artifact = self.artifact(db, Some(client), result)?;
+        if artifact["kind"] != "render" || artifact["workflow_id"] != workflow["id"] {
+            return Err(fault(
+                StatusCode::BAD_REQUEST,
+                "invalid_render",
+                "Export a completed render from this workflow",
+            ));
+        }
         let path = self.cache_path(&artifact)?;
-        let name = payload["name"].as_str().unwrap_or("SoundBot mix");
+        let name = payload["name"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("SoundBot mix");
         let final_file = stage_publish(
-            directory,
+            &directory,
             name,
             |writer| {
                 let mut input = fs::File::open(&path)?;
@@ -604,6 +760,19 @@ impl Service {
         let mut public = public_artifact(&artifact);
         public["path"] = final_file["path"].clone();
         public["name"] = final_file["name"].clone();
+        let export_name = final_file["name"].as_str().unwrap_or(name).to_owned();
+        let export_path = final_file["path"].as_str().unwrap_or_default().to_owned();
+        self.record_activity(
+            client,
+            "export_audio",
+            format!("已导出混音「{export_name}」"),
+            json!({
+                "library_id": project,
+                "result_id": result,
+                "export_path": export_path,
+                "name": export_name,
+            }),
+        );
         Ok(public)
     }
 
@@ -695,15 +864,51 @@ impl Service {
         client: &Client,
         payload: &Value,
     ) -> Result<Value> {
-        let id = hex_field(payload, "workflow_id")?;
-        let workflow = self.workflow(db, client, id)?;
-        let project = field(&workflow, "project_id", 128)?;
-        if let Some(file) = payload["asset_id"].as_str() {
-            self.candidate(db, project, id, file)?;
+        let (workflow_id, project) = if let Some(id) =
+            payload["workflow_id"].as_str().filter(|s| !s.is_empty())
+        {
+            if !security::valid_hex(id, 32) {
+                return Err(invalid());
+            }
+            let workflow = self.workflow(db, client, id)?;
+            (Some(id.to_owned()), field(&workflow, "project_id", 128)?.to_owned())
+        } else {
+            let project = self.resolve_library(client, payload["library_id"].as_str())?;
+            (None, project)
+        };
+
+        if let Some(file) = payload["asset_id"].as_str().filter(|s| !s.is_empty()) {
+            if let Some(wf) = &workflow_id {
+                if self.candidate(db, &project, wf, file).is_err()
+                    && self.catalog.item(&project, file)?.is_none()
+                {
+                    return Err(asset_unavailable());
+                }
+            } else if self.catalog.item(&project, file)?.is_none() {
+                return Err(asset_unavailable());
+            }
         }
-        if let Some(result) = payload["result_id"].as_str() {
+        let mut asset_ids: Vec<String> = Vec::new();
+        if let Some(list_val) = payload["asset_ids"].as_array() {
+            if list_val.len() > 200 {
+                return Err(invalid());
+            }
+            let mut seen = HashSet::new();
+            for item in list_val {
+                let id = item
+                    .as_str()
+                    .filter(|s| !s.is_empty() && s.len() <= 64)
+                    .ok_or_else(invalid)?;
+                if seen.insert(id) && self.catalog.item(&project, id)?.is_some() {
+                    asset_ids.push(id.to_owned());
+                }
+            }
+        }
+        if let Some(result) = payload["result_id"].as_str().filter(|s| !s.is_empty()) {
             let artifact = self.artifact(db, Some(client), result)?;
-            if artifact["workflow_id"] != id {
+            if let Some(wf) = &workflow_id
+                && artifact["workflow_id"] != *wf
+            {
                 return Err(fault(
                     StatusCode::FORBIDDEN,
                     "workflow_library_mismatch",
@@ -711,7 +916,66 @@ impl Service {
                 ));
             }
         }
+
+        let resolved_folder =
+            self.resolve_folder(db, &project, payload["folder"].as_str(), false)?;
+        let query_override = if payload["query"].is_string()
+            || resolved_folder.is_some()
+            || payload["tag"].is_string()
+            || payload["group"].is_string()
+        {
+            Some(json!({
+                "query": payload["query"].as_str().unwrap_or_default(),
+                "folder": resolved_folder,
+                "tag": payload["tag"].as_str(),
+                "group": payload["group"].as_str(),
+            }))
+        } else {
+            None
+        };
+        let autoplay = payload["autoplay"].as_bool().unwrap_or(false);
+        let note = payload["note"]
+            .as_str()
+            .map(|s| s.trim().chars().take(240).collect::<String>())
+            .filter(|s| !s.is_empty());
+
         let presentation = security::id();
+        let summary = if let Some(text) = &note {
+            text.clone()
+        } else if !asset_ids.is_empty() {
+            format!("推送 {} 个精选素材到主界面", asset_ids.len())
+        } else if payload["result_id"].is_string() {
+            "推送渲染结果到主界面".to_owned()
+        } else if payload["asset_id"].is_string() {
+            "定位并展示选中素材".to_owned()
+        } else {
+            "同步检索视图到主界面".to_owned()
+        };
+        let seq = self.record_activity(
+            client,
+            "show_in_soundbot",
+            summary,
+            json!({
+                "presentation_id": presentation,
+                "library_id": project,
+                "asset_ids": asset_ids,
+                "asset_id": payload["asset_id"],
+                "result_id": payload["result_id"],
+            }),
+        );
+        let entry = json!({
+            "id": presentation,
+            "seq": seq,
+            "client_name": client.name,
+            "library_id": project,
+            "workflow_id": workflow_id,
+            "asset_id": payload["asset_id"],
+            "asset_ids": asset_ids,
+            "result_id": payload["result_id"],
+            "query_override": query_override,
+            "autoplay": autoplay,
+            "note": note,
+        });
         let mut queue = self
             .presentations
             .lock()
@@ -719,11 +983,14 @@ impl Service {
         if queue.len() == 32 {
             queue.pop_front();
         }
-        queue.push_back(
-            json!({"id":presentation,"client_name":client.name,"library_id":project,
-            "workflow_id":id,"asset_id":payload["asset_id"],"result_id":payload["result_id"]}),
-        );
-        Ok(json!({"presentation_id":presentation,"status":"available_in_soundbot"}))
+        queue.push_back(entry);
+        let auto_stage = self.workspace_snapshot().auto_stage;
+        Ok(json!({
+            "presentation_id": presentation,
+            "status": "available_in_soundbot",
+            "auto_stage": auto_stage,
+            "staged_count": asset_ids.len(),
+        }))
     }
 
     pub(super) fn presentation_list(&self) -> Result<Value> {
@@ -762,16 +1029,39 @@ impl Service {
                     "This presentation is no longer available",
                 )
             })?;
-        let workflow = field(&presentation, "workflow_id", 32)?;
-        let query = db.query(
-            "SELECT query_json FROM automation_workflows WHERE id=?",
-            &[Text(workflow)],
-        )?;
-        presentation["query"] = query
-            .first()
-            .map(|query| serde_json::from_str(query))
-            .transpose()?
-            .unwrap_or(json!({}));
+        let project = field(&presentation, "library_id", 128)?.to_owned();
+        if let Some(override_query) = presentation
+            .get("query_override")
+            .filter(|v| v.is_object())
+            .cloned()
+        {
+            presentation["query"] = override_query;
+        } else if let Some(workflow) = presentation["workflow_id"].as_str() {
+            let query = db.query(
+                "SELECT query_json FROM automation_workflows WHERE id=?",
+                &[Text(workflow)],
+            )?;
+            presentation["query"] = query
+                .first()
+                .map(|query| serde_json::from_str(query))
+                .transpose()?
+                .unwrap_or(json!({}));
+        } else {
+            presentation["query"] = json!({});
+        }
+        if let Some(ids) = presentation["asset_ids"].as_array()
+            && !ids.is_empty()
+        {
+            let mut assets = Vec::new();
+            for item in ids {
+                if let Some(asset_id) = item.as_str()
+                    && let Ok(Some(record)) = self.catalog.item(&project, asset_id)
+                {
+                    assets.push(record);
+                }
+            }
+            presentation["assets"] = json!(assets);
+        }
         if let Some(id) = presentation["result_id"].as_str() {
             let artifact = self.artifact(db, None, id)?;
             let name = self.artifact_name(db, &artifact)?;

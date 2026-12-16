@@ -2,7 +2,10 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
@@ -56,10 +59,10 @@ pub struct ImportRequest {
 
 #[derive(Deserialize)]
 pub struct CatalogUpdate {
-    ids: Vec<String>,
-    action: String,
+    pub(crate) ids: Vec<String>,
+    pub(crate) action: String,
     #[serde(default)]
-    value: Value,
+    pub(crate) value: Value,
 }
 
 fn recursive_default() -> bool {
@@ -871,6 +874,7 @@ fn commit_entries(
         directories: Vec::new(),
     };
     let mut seen = std::collections::HashSet::new();
+    let mut to_probe: Vec<(usize, PathBuf)> = Vec::new();
     for entry in entries {
         let (path, size, modified_ns) = match entry {
             Entry::Directory { path } => {
@@ -916,27 +920,78 @@ fn commit_entries(
             continue;
         }
         let unchanged = old.as_ref().is_some_and(|old| same_file(&file, old));
-        let mut error = String::new();
-        let metadata = if unchanged {
-            None
-        } else {
-            match native_probe(&path, ucs) {
-                Ok(metadata) => Some(metadata),
-                Err(failure) => {
-                    error = failure.to_string();
-                    None
-                }
-            }
-        };
         let fingerprint = fingerprint(&file);
+        let slot = batch.files.len();
         batch.files.push(Probed {
             file,
-            metadata,
-            error,
+            metadata: None,
+            error: String::new(),
             fingerprint,
         });
+        if !unchanged {
+            to_probe.push((slot, path));
+        }
+    }
+    if !to_probe.is_empty() {
+        let probe_results = probe_paths_parallel(&to_probe, ucs);
+        for (slot, outcome) in probe_results {
+            match outcome {
+                Ok(metadata) => batch.files[slot].metadata = Some(metadata),
+                Err(failure) => batch.files[slot].error = failure.to_string(),
+            }
+        }
     }
     db.transaction(|| commit_batch(db, job, project, source, root, batch))
+}
+
+fn probe_worker_count(items: usize) -> usize {
+    if items <= 1 {
+        return 1;
+    }
+    std::thread::available_parallelism()
+        .map(usize::from)
+        .unwrap_or(2)
+        .clamp(2, 6)
+        .min(items)
+}
+
+fn probe_paths_parallel(
+    items: &[(usize, PathBuf)],
+    ucs: &crate::ucs::Workbook,
+) -> Vec<(usize, Result<Value>)> {
+    let workers = probe_worker_count(items.len());
+    if workers <= 1 {
+        return items
+            .iter()
+            .map(|(slot, path)| (*slot, native_probe(path, ucs)))
+            .collect();
+    }
+    let next = AtomicUsize::new(0);
+    let mut results = Vec::with_capacity(items.len());
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..workers)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut local = Vec::new();
+                    loop {
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        if index >= items.len() {
+                            break;
+                        }
+                        let (slot, ref path) = items[index];
+                        local.push((slot, native_probe(path, ucs)));
+                    }
+                    local
+                })
+            })
+            .collect();
+        for handle in handles {
+            if let Ok(chunk) = handle.join() {
+                results.extend(chunk);
+            }
+        }
+    });
+    results
 }
 
 fn native_probe(path: &Path, ucs: &crate::ucs::Workbook) -> Result<Value> {
@@ -1178,27 +1233,54 @@ fn refresh_metadata(
         last = end["row"]
             .as_i64()
             .context("Invalid metadata refresh checkpoint")?;
-        let mut updates = Vec::with_capacity(rows.len());
-        for row in &rows {
+        let refresh_one = |row: &Value| -> Result<Probed> {
             let path = Path::new(row["path"].as_str().context("Invalid asset path")?);
-            let updated = (|| {
-                let stat = fs::metadata(path)?;
-                let file = candidate(path, stat.len(), import::unix_nanoseconds(stat.modified()?))?;
-                ensure!(
-                    row["identity"].as_str() == Some(&file.canonical),
-                    "Asset moved, please relink it before refreshing"
-                );
-                let metadata = native_probe(path, ucs)?;
-                let fingerprint = fingerprint(&file);
-                Ok::<_, anyhow::Error>(Probed {
-                    file,
-                    metadata: Some(metadata),
-                    fingerprint,
-                    error: String::new(),
-                })
-            })();
-            updates.push(updated);
-        }
+            let stat = fs::metadata(path)?;
+            let file = candidate(path, stat.len(), import::unix_nanoseconds(stat.modified()?))?;
+            ensure!(
+                row["identity"].as_str() == Some(&file.canonical),
+                "Asset moved, please relink it before refreshing"
+            );
+            let metadata = native_probe(path, ucs)?;
+            let fingerprint = fingerprint(&file);
+            Ok(Probed {
+                file,
+                metadata: Some(metadata),
+                fingerprint,
+                error: String::new(),
+            })
+        };
+        let workers = probe_worker_count(rows.len());
+        let updates: Vec<Result<Probed>> = if workers <= 1 {
+            rows.iter().map(refresh_one).collect()
+        } else {
+            let next = AtomicUsize::new(0);
+            let mut indexed: Vec<(usize, Result<Probed>)> = Vec::with_capacity(rows.len());
+            std::thread::scope(|scope| {
+                let handles: Vec<_> = (0..workers)
+                    .map(|_| {
+                        scope.spawn(|| {
+                            let mut local = Vec::new();
+                            loop {
+                                let index = next.fetch_add(1, Ordering::Relaxed);
+                                if index >= rows.len() {
+                                    break;
+                                }
+                                local.push((index, refresh_one(&rows[index])));
+                            }
+                            local
+                        })
+                    })
+                    .collect();
+                for handle in handles {
+                    if let Ok(chunk) = handle.join() {
+                        indexed.extend(chunk);
+                    }
+                }
+            });
+            indexed.sort_unstable_by_key(|(index, _)| *index);
+            indexed.into_iter().map(|(_, item)| item).collect()
+        };
         db.transaction(|| {
             if !is_running(db, job)? {
                 return Ok(());

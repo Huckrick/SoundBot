@@ -2,8 +2,10 @@
 //! SQLite connections for the snapshot reader and the native application.
 
 use std::ffi::{CStr, CString, c_char, c_int, c_uchar, c_void};
-use std::path::Path;
+use std::ops::Deref;
+use std::path::{Path, PathBuf};
 use std::ptr::{self, NonNull};
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Result, bail, ensure};
 
@@ -128,8 +130,10 @@ sqlite_api! {
     fn sqlite3_step(statement: *mut Statement) -> c_int;
     fn sqlite3_column_text(statement: *mut Statement, index: c_int) -> *const c_uchar;
     fn sqlite3_column_bytes(statement: *mut Statement, index: c_int) -> c_int;
+    fn sqlite3_column_int64(statement: *mut Statement, index: c_int) -> i64;
     fn sqlite3_column_double(statement: *mut Statement, index: c_int) -> f64;
     fn sqlite3_column_type(statement: *mut Statement, index: c_int) -> c_int;
+    fn sqlite3_get_autocommit(db: *mut Sqlite) -> c_int;
     fn sqlite3_create_function_v2(
         db: *mut Sqlite,
         name: *const c_char,
@@ -161,6 +165,12 @@ pub enum Parameter<'a> {
 
 pub struct Connection(NonNull<Sqlite>);
 
+// SAFETY: A `Connection` exclusively owns its `sqlite3*` handle and never holds
+// live `sqlite3_stmt*` instances across calls. Both macOS system SQLite and
+// Windows SQLite are compiled with thread-safety enabled, so transferring an
+// idle handle between threads under a mutex is supported by SQLite.
+unsafe impl Send for Connection {}
+
 struct Prepared(NonNull<Statement>);
 
 pub struct Row<'a>(&'a Prepared);
@@ -175,6 +185,24 @@ impl Row<'_> {
         Ok(std::str::from_utf8(unsafe { std::slice::from_raw_parts(data, len) })?.to_owned())
     }
 
+    pub fn optional_text(&self, index: c_int) -> Result<Option<String>> {
+        const SQLITE_NULL: c_int = 5;
+        let statement = self.0.0.as_ptr();
+        if unsafe { sqlite3_column_type(statement, index) } == SQLITE_NULL {
+            return Ok(None);
+        }
+        self.text(index).map(Some)
+    }
+
+    pub fn integer(&self, index: c_int) -> Option<i64> {
+        const SQLITE_NULL: c_int = 5;
+        let statement = self.0.0.as_ptr();
+        unsafe {
+            (sqlite3_column_type(statement, index) != SQLITE_NULL)
+                .then(|| sqlite3_column_int64(statement, index))
+        }
+    }
+
     pub fn real(&self, index: c_int) -> Option<f64> {
         const SQLITE_NULL: c_int = 5;
         let statement = self.0.0.as_ptr();
@@ -187,7 +215,26 @@ impl Row<'_> {
 
 impl Connection {
     pub fn open(path: &Path) -> Result<Self> {
-        Self::connect(path, OPEN_READONLY)
+        let connection = Self::connect(path, OPEN_READONLY)?;
+        connection.exec("PRAGMA query_only=ON")?;
+        connection.exec("PRAGMA temp_store=MEMORY")?;
+        #[cfg(not(windows))]
+        {
+            let _ = connection.exec("PRAGMA cache_size=-16384");
+            let _ = connection.exec("PRAGMA mmap_size=268435456");
+        }
+        #[cfg(windows)]
+        {
+            let _ = connection.exec("PRAGMA cache_size=-24576");
+        }
+        Ok(connection)
+    }
+
+    fn open_sentinel(path: &Path) -> Result<Self> {
+        let connection = Self::connect(path, OPEN_READONLY)?;
+        connection.exec("PRAGMA query_only=ON")?;
+        let _ = connection.exec("PRAGMA cache_size=-256");
+        Ok(connection)
     }
 
     pub fn open_writer(path: &Path) -> Result<Self> {
@@ -195,7 +242,20 @@ impl Connection {
         connection.exec("PRAGMA foreign_keys=ON")?;
         connection.exec("PRAGMA synchronous=NORMAL")?;
         connection.exec("PRAGMA temp_store=MEMORY")?;
+        let _ = connection.exec("PRAGMA cache_size=-16384");
+        let _ = connection.exec("PRAGMA journal_size_limit=67108864");
         Ok(connection)
+    }
+
+    pub fn is_autocommit(&self) -> bool {
+        unsafe { sqlite3_get_autocommit(self.0.as_ptr()) != 0 }
+    }
+
+    pub fn data_version(&self) -> Result<i64> {
+        let versions = self.query_map("PRAGMA data_version", &[], |row| {
+            Ok(row.integer(0).unwrap_or(0))
+        })?;
+        Ok(versions.into_iter().next().unwrap_or(0))
     }
 
     fn connect(path: &Path, flags: c_int) -> Result<Self> {
@@ -405,5 +465,111 @@ impl Drop for Connection {
 impl Drop for Prepared {
     fn drop(&mut self) {
         unsafe { sqlite3_finalize(self.0.as_ptr()) };
+    }
+}
+
+const READ_POOL_MAX_IDLE: usize = 6;
+
+struct Sentinel {
+    epoch: u64,
+    connection: Option<Connection>,
+}
+
+struct ReadPoolInner {
+    database: PathBuf,
+    idle: Mutex<Vec<Connection>>,
+    sentinel: Mutex<Sentinel>,
+}
+
+/// Bounded read-only SQLite connection pool that keeps page caches warm across
+/// catalog/media requests and closes all handles cleanly on drop.
+#[derive(Clone)]
+pub struct ReadPool(Arc<ReadPoolInner>);
+
+pub struct PooledConnection {
+    pool: Arc<ReadPoolInner>,
+    connection: Option<Connection>,
+}
+
+impl ReadPool {
+    pub fn new(database: PathBuf) -> Self {
+        Self(Arc::new(ReadPoolInner {
+            database,
+            idle: Mutex::new(Vec::new()),
+            sentinel: Mutex::new(Sentinel {
+                epoch: 0,
+                connection: None,
+            }),
+        }))
+    }
+
+    pub fn get(&self) -> Result<PooledConnection> {
+        let existing = self
+            .0
+            .idle
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .pop();
+        let connection = match existing {
+            Some(connection) => connection,
+            None => Connection::open(&self.0.database)?,
+        };
+        Ok(PooledConnection {
+            pool: Arc::clone(&self.0),
+            connection: Some(connection),
+        })
+    }
+
+    /// Returns a strictly monotonic `(epoch, data_version)` pair that advances
+    /// whenever any other SQLite connection commits a write (including WAL).
+    pub fn data_version(&self) -> Result<(u64, i64)> {
+        let mut guard = self
+            .0
+            .sentinel
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if guard.connection.is_none() {
+            guard.epoch = guard.epoch.saturating_add(1);
+            guard.connection = Some(Connection::open_sentinel(&self.0.database)?);
+        }
+        let result = guard
+            .connection
+            .as_ref()
+            .expect("sentinel connection initialized")
+            .data_version();
+        match result {
+            Ok(version) => Ok((guard.epoch, version)),
+            Err(error) => {
+                guard.connection = None;
+                Err(error)
+            }
+        }
+    }
+}
+
+impl Deref for PooledConnection {
+    type Target = Connection;
+
+    fn deref(&self) -> &Self::Target {
+        self.connection.as_ref().expect("pooled SQLite connection")
+    }
+}
+
+impl Drop for PooledConnection {
+    fn drop(&mut self) {
+        let Some(connection) = self.connection.take() else {
+            return;
+        };
+        if !connection.is_autocommit() {
+            return;
+        }
+        let mut idle = self
+            .pool
+            .idle
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if idle.len() < READ_POOL_MAX_IDLE {
+            idle.push(connection);
+        }
     }
 }
