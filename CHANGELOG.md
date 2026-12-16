@@ -4,6 +4,21 @@ Release history for SoundBot. Download current Windows and macOS installers from
 
 ## [Unreleased] / 未发布
 
+## [2.1.0] - 2026-12-16
+
+### Added / 新增
+
+- Add infinite lookahead virtual scrolling for the sound library with proactive waveform/artwork preloading and delayed off-screen row unloading, backed by a bounded SQLite read pool, covering-index cursor seeks across all sort modes, `PRAGMA data_version` facet/folder caching, parallel batch waveform decoding, and SHA-256 deduplicated cover-art caching. / 为音效库新增无限预加载虚拟滚动与移出窗口延迟卸载，底层配套有界 SQLite 读连接池、全排序覆盖索引游标翻页、`PRAGMA data_version` 缓存、并行批量波形解码与基于 SHA-256 内容哈希的封面去重缓存。
+- Add true mono/stereo HiDPI vector waveform rendering, per-channel loudness & VU meters, a dedicated non-overlapping `L`/`R`/`M` channel axis gutter, and an on-demand high-resolution bipolar `[min, max]` zoomed waveform endpoint supporting crisp inspection up to 6400% zoom. / 新增真单声道/立体声高清矢量波形、分声道响度与电平表、独立不重叠的 `L`/`R`/`M` 声道轴槽，以及按可见时间窗毫秒级读取的局部高清双极性 `[min, max]` 波形接口，支持高达 6400% 的无马赛克缩放。
+- Expand the universal STDIO MCP engine to 11 autonomous tools (`browse_library`, `organize_library`, `show_in_soundbot` zero-click auto-staging, direct safe `export_audio`, folder scope sync) and transform the right-hand AI panel into a unified MCP & API Hub with live green/gray presence status and universal client config templates for Claude, Cursor, Codex, and Antigravity while enforcing strictly read-only original audio files. / 将通用 STDIO MCP 引擎扩展至 11 项自主工具（含目录浏览、非破坏性标签/分组整理、零点击实时主界面展示、自由安全导出与检索目录范围同步），并将右侧 AI 面板升级为统一 MCP 与 API 交互中心，支持绿/灰实时连接状态指示与通用客户端一键配置，同时严守原始音频文件只读铁律。
+- Add Wwise WAAPI **Add Audio** (`ak.wwise.core.audio.import`) to import new Sound SFX directly into target containers or Work Units, default the streamlined **Workbench** to Wwise alongside AudioMesh AAPI v1, and add full-depth left-rail folder name search (`/catalog/folders?q=...`). / 为工作台新增 Wwise WAAPI「新增音频」功能（通过 `ak.wwise.core.audio.import` 直接导入新 Sound SFX 至目标容器或工作单元），将精简后的「工作台」默认宿主设为 Wwise（同时完整支持 AudioMesh AAPI v1），并在左侧文件夹视图新增支持全层级子目录的文件夹名称搜索框。
+- Auto-detect the operating system language at startup across Electron main, splash, and renderer windows, falling back to English (`en`) for unrecognized or unadapted system languages while preserving explicit user preferences. / 新增启动时自动跟随系统语言识别（覆盖 Electron 主进程、启动页与渲染界面），对未识别或未适配的系统语言默认回退英文（`en`），同时保留用户手动设置的语言偏好。
+
+### Fixed / 修复
+
+- Fix waveform drag-range selection failures caused by premature `lostpointercapture` rollbacks, native text-selection hijacking, and top/bottom strip dead zones by moving drag tracking to `window` `AbortController` listeners across the full `.wave-gesture` area. / 修复因 `lostpointercapture` 误回滚、原生文本选中劫持与上下操作条盲区导致的波形框选失效问题，改由覆盖整个 `.wave-gesture` 区域的 `window` `AbortController` 事件稳定跟踪并提交选区。
+- Fix zoomed waveform mosaic artifacts in both the main waveform editor and multi-track Workbench clips (repainting DAW clip canvases at Retina resolution on zoom), fix odd-sized trailing RIFF chunk padding in native WAV parsing, add a native WAV header probe fast-path, release offscreen GPU canvas textures and reuse `OfflineAudioContext` instances to eliminate memory leaks, and fix MCP `libraries` listing and UTF-8 `output_directories[].name` serialization. / 修复主波形编辑器与工作台多轨剪辑放大后变马赛克的问题（时间线缩放时按 Retina 分辨率高清重绘剪辑画布），修复原生 WAV 解析对奇数尾块 RIFF 填充字节的兼容问题并新增 WAV 原生头探针快速路径，修复离屏 GPU 画布与 `OfflineAudioContext` 内存泄露，并修复 MCP `libraries` 列表为空与 `output_directories[].name` 非 UTF-8 序列化问题。
+
 ## [2.0.2] - 2026-12-14
 
 ### Changed / 变更
@@ -421,7 +436,9 @@ This historical prerelease is available as a source tag. The public release list
 - The Windows release gate starts the frozen backend with a clean `PATH` and no system FFmpeg, then requires the complete format matrix, exact waveforms, CLAP, Chroma, hybrid search, `win-unpacked`, and NSIS installer integrity checks to pass before publishing. / Windows 发布门禁会在干净 `PATH`、无系统 FFmpeg 下启动冻结后端，并要求全格式矩阵、精确波形、CLAP、Chroma、混合搜索、`win-unpacked` 与 NSIS 安装包完整性检查全部通过后才允许发布。
 - CI builds Windows x64 and macOS arm64 only on native runners and blocks release creation if any functional smoke test, model check, metadata check, package check, or installer check fails. / CI 仅在原生 runner 构建 Windows x64 与 macOS arm64，并在任一功能冒烟、模型、元数据、应用包或安装包检查失败时阻止创建 Release。
 
-[Unreleased]: https://github.com/Huckrick/SoundBot/compare/v2.0.1...HEAD
+[Unreleased]: https://github.com/Huckrick/SoundBot/compare/v2.1.0...HEAD
+[2.1.0]: https://github.com/Huckrick/SoundBot/compare/v2.0.2...v2.1.0
+[2.0.2]: https://github.com/Huckrick/SoundBot/compare/v2.0.1...v2.0.2
 [2.0.1]: https://github.com/Huckrick/SoundBot/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/Huckrick/SoundBot/compare/v1.1.1...v2.0.0
 [1.1.1]: https://github.com/Huckrick/SoundBot/compare/v1.1.0...v1.1.1
