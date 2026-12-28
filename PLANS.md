@@ -2,7 +2,11 @@
 
 目标是在 macOS arm64 和 Windows x64 正式发行中，由 Rust 提供全部后台业务。Electron 保留现有工作台、浏览器音频输出、原生对话框、拖拽和系统密钥。旧版 Python 可以生成对照数据。在切换正式包后，删除生产启动路径、冻结配置和仅供旧后端使用的依赖。
 
-## 执行顺序
+## 2.1.1 发行检查
+
+正式包使用 `scripts/prepare_native_media.sh` 和 `scripts/pack_rust.mjs --release --native-media DIRECTORY --out NEW_DIRECTORY`。每次升级核对 Cargo 锁定依赖、VST 3 接口来源、原生库与字体许可、FFmpeg 源码下载地址。通过 [双平台工作流](.github/workflows/native-release.yml) 检查安装后的许可清单、Electron 启动与 Rust 回环，再发布安装包、源码归档和 SHA-256 清单。
+
+## 原迁移计划与扩展验收
 
 1. 以 [MIGRATION_STATUS.md](MIGRATION_STATUS.md) 清点依赖、进程与接口。每项先固定当前行为，包含失败、取消、权限、数据升级和异常退出。
 2. 将自动化作业、MCP、AI 请求、文件交付、宿主适配、VST3 和历史库升级接到同一 Rust 服务。音频业务复用已有原生探测、渲染与 SQLite。平台特有 API 放在低层适配器。

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+//! Universal Category System fields follow https://universalcategorysystem.com/.
+//! A user-supplied workbook augments SoundBot's built-in search synonyms.
 
 mod archive;
 

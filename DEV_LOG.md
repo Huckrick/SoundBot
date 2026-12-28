@@ -1,5 +1,11 @@
 # SoundBot development log
 
+## 2026-12-28 | SoundBot 2.1.1
+
+- Reviewed folder navigation, tag folder operations and adjustable fades against 2.1.0. The reference source query now returns the stored canonical path. The shared worker contract also checks the normalized path independently, including the macOS temporary directory alias.
+- Added target-specific Rust license inventories, VST 3 interface provenance, objc2 and winpthreads notices and installed resource checks. The FFmpeg source link points to this release.
+- On macOS arm64 the packaged worker passed the loopback, migration, audio and MCP contracts and the ValhallaFreqEcho render/editor test. The local app passed signature and inventory checks. Local disk image creation failed at the hdiutil step. The native release workflow builds and tests both installers before publication.
+
 ## 2026-12-12 · Rust backend probe
 
 - Added a Cargo workspace entry point for the Rust backend probe, with a locked dependency graph. Electron development can start it through the current port handshake, verify the Rust runtime marker and close the child through the parent pipe.

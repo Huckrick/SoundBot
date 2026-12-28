@@ -749,7 +749,7 @@ def sources(db, project_id):
     if native is not None:
         return native
     with db.get_cursor() as cur:
-        return [dict(row) for row in cur.execute("""SELECT s.id,s.path,s.recursive,COUNT(f.file_id) AS count
+        return [dict(row) for row in cur.execute("""SELECT s.id,s.path,s.canonical_path,s.recursive,COUNT(f.file_id) AS count
             FROM library_sources s LEFT JOIN source_files f ON f.source_id=s.id
             WHERE s.project_id=? GROUP BY s.id ORDER BY s.path COLLATE NOCASE""", (project_id,))]
 

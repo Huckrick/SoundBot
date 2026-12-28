@@ -50,7 +50,14 @@
     let treeView;
     let folderSearchQuery = '';
     let folderSearchTimer = null;
+    let folderSearchRequest = null;
+    let folderMatches = [];
+    let folderMatchIndex = -1;
+    let folderLocateRevision = 0;
+    let tagSearchQuery = '';
+    const TAG_CHUNK_SIZE = 140;
     const expandedFolders = new Set();
+    const folderNodeByKey = new Map();
     let hiddenFolderEntries = [];
     let groupRevision = 0;
     let libraryEditor;
@@ -1043,10 +1050,18 @@
         hiddenFolderEntries = library ? loadHiddenFolderEntries(library.id) : [];
         state.filter = {};
         expandedFolders.clear();
+        folderNodeByKey.clear();
         clearTimeout(folderSearchTimer);
         folderSearchTimer = null;
+        folderSearchRequest?.abort();
+        folderSearchRequest = null;
+        folderLocateRevision++;
         folderSearchQuery = '';
+        tagSearchQuery = '';
+        folderMatches = [];
+        folderMatchIndex = -1;
         if ($('treeSearch')) $('treeSearch').value = '';
+        syncTreeSearchNav();
         state.facets = null;
         renderFilterSummary();
         state.selectedIds.clear();
@@ -1831,11 +1846,13 @@
         }
     }
 
-    function tagBranch(label, count, content, expanded, toggle) {
+    function tagBranch(label, count, content, expanded, toggle, onExpand) {
         const switcher = button(null, () => {
-            content.hidden = !content.hidden;
-            switcher.setAttribute('aria-expanded', String(!content.hidden));
-            toggle(!content.hidden);
+            const opening = content.hidden;
+            if (opening && onExpand) onExpand();
+            content.hidden = !opening;
+            switcher.setAttribute('aria-expanded', String(opening));
+            toggle(opening);
             saveTagLayout();
         }, 'tag-tree-toggle tree-label');
         const arrow = el('span', null, 'tree-expand');
@@ -1856,19 +1873,75 @@
         entry.dataset.tagType = type;
         entry.dataset.tagName = record.name;
         entry.append(el('span', name, 'tree-name'), el('span', number(record.count), 'tree-count'));
-        if (type === 'tag' && state.facets.tag_folders.length) {
-            const label = t('移动到标签夹…');
+        if (type === 'tag') {
+            entry.draggable = true;
+            entry.addEventListener('dragstart', event => {
+                event.dataTransfer.setData('application/x-soundbot-tag', record.name);
+                event.dataTransfer.effectAllowed = 'move';
+            });
             entry.setAttribute('aria-haspopup', 'menu');
             entry.setAttribute('aria-expanded', 'false');
-            bindTreeMenu(entry, entry, event => openTreeMenu(entry, [[label, () => moveTag(record)]], event, t('标签操作')));
+            bindTreeMenu(entry, entry, event => {
+                const actions = [];
+                if (state.facets?.tag_folders?.length) {
+                    actions.push([t('移动到标签夹…'), () => moveTag(record)]);
+                }
+                if (record.folder_id) {
+                    actions.push([t('移出标签夹'), () => assignTagToFolder(record.name, null)]);
+                }
+                actions.push([t('新建标签夹并移入…'), () => createTagFolder(record.name)]);
+                openTreeMenu(entry, actions, event, t('标签操作'));
+            });
         }
         return entry;
+    }
+
+    function appendTagEntriesChunked(container, type, records, offset = 0) {
+        const slice = records.slice(offset, offset + TAG_CHUNK_SIZE);
+        const fragment = document.createDocumentFragment();
+        for (const record of slice) fragment.append(tagEntry(type, record));
+        const remaining = records.length - (offset + slice.length);
+        if (remaining > 0) {
+            const more = button(t('显示其余 {count} 项…', { count: remaining }), () => {
+                more.remove();
+                appendTagEntriesChunked(container, type, records, offset + slice.length);
+                updateTagSelection();
+            }, 'tag-show-more');
+            fragment.append(more);
+        }
+        container.append(fragment);
+    }
+
+    function bindTagDropZone(target, folderId) {
+        target.addEventListener('dragover', event => {
+            if (!event.dataTransfer?.types?.includes('application/x-soundbot-tag')) return;
+            event.preventDefault();
+            event.dataTransfer.dropEffect = 'move';
+            target.classList.add('drop-target');
+        });
+        target.addEventListener('dragleave', event => {
+            if (!target.contains(event.relatedTarget)) target.classList.remove('drop-target');
+        });
+        target.addEventListener('drop', event => {
+            target.classList.remove('drop-target');
+            const tagName = event.dataTransfer?.getData('application/x-soundbot-tag');
+            if (!tagName) return;
+            event.preventDefault();
+            event.stopPropagation();
+            attempt(() => assignTagToFolder(tagName, folderId));
+        });
     }
 
     function renderTagSections(focusSection) {
         const box = $('tagSections');
         if (!box || !state.facets) return;
+        const treeBox = $('tree');
+        const savedScroll = treeBox ? treeBox.scrollTop : 0;
         const facets = state.facets;
+        const filterNeedle = tagSearchQuery.trim().toLowerCase();
+        const matchesQuery = (text, alt = '') => !filterNeedle
+            || text.toLowerCase().includes(filterNeedle)
+            || (alt && alt.toLowerCase().includes(filterNeedle));
         const unfiled = [];
         const folderTags = new Map(facets.tag_folders.map(folder => [folder.id, []]));
         for (const tag of facets.tags) (folderTags.get(tag.folder_id) || unfiled).push(tag);
@@ -1878,20 +1951,61 @@
             return [...records].sort((a, b) => (tagLayout.countSort.has(key) ? b.count - a.count : 0) ||
                 collator.compare(displayName(a), displayName(b)));
         };
-        const groups = { tag: unfiled, ucs: facets.ucs, filename_category: facets.filename_categories,
-            folders: facets.tag_folders.map(folder => ({ ...folder, count: folderTags.get(folder.id).length })) };
+        const filteredFolders = facets.tag_folders
+            .map(folder => {
+                const allInFolder = folderTags.get(folder.id) || [];
+                const matchedInFolder = filterNeedle
+                    ? (matchesQuery(folder.name) ? allInFolder : allInFolder.filter(tag => matchesQuery(tag.name)))
+                    : allInFolder;
+                return { ...folder, count: matchedInFolder.length, _tags: matchedInFolder, _matched: !filterNeedle || matchesQuery(folder.name) || matchedInFolder.length > 0 };
+            })
+            .filter(folder => folder._matched);
+        const groups = {
+            tag: filterNeedle ? unfiled.filter(record => matchesQuery(record.name)) : unfiled,
+            ucs: filterNeedle ? facets.ucs.filter(record => matchesQuery(record.name)) : facets.ucs,
+            filename_category: filterNeedle
+                ? facets.filename_categories.filter(record => matchesQuery(filenameCategoryLabel(record.name), record.name))
+                : facets.filename_categories,
+            folders: filteredFolders
+        };
+        const totalFilteredMatches = filterNeedle
+            ? groups.tag.length + groups.ucs.length + groups.filename_category.length +
+              filteredFolders.reduce((sum, folder) => sum + Math.max(1, folder._tags.length), 0)
+            : 0;
         let focus;
-        box.replaceChildren(...tagLayout.order.map((key, index) => {
+        const fragment = document.createDocumentFragment();
+        for (let index = 0; index < tagLayout.order.length; index++) {
+            const key = tagLayout.order[index];
             const label = key === 'ucs' ? 'UCS' : t(tagSectionNames.get(key));
             const records = sorted(groups[key], key);
+            if (filterNeedle && !records.length) continue;
             const section = el('section', null, 'tag-section');
             section.dataset.tagSection = key;
             const header = el('div', null, 'tag-section-head tree-row');
             const content = el('div', null, 'tree-children');
             content.id = `tag-section-content-${key}`;
-            const open = tagBranch(label, records.length, content, !tagLayout.closed.has(key), expanded => {
-                if (expanded) tagLayout.closed.delete(key); else tagLayout.closed.add(key);
-            });
+            let populated = false;
+            const populate = () => {
+                if (populated) return;
+                populated = true;
+                if (key === 'folders') {
+                    const folderFrag = document.createDocumentFragment();
+                    for (const folder of records) {
+                        folderFrag.append(tagFolderNode(folder, sorted(folder._tags, 'tag'), Boolean(filterNeedle)));
+                    }
+                    content.replaceChildren(folderFrag);
+                } else {
+                    content.replaceChildren();
+                    appendTagEntriesChunked(content, key, records, 0);
+                }
+                updateTagSelection();
+            };
+            const expanded = filterNeedle ? true : !tagLayout.closed.has(key);
+            const open = tagBranch(label, records.length, content, expanded, isOpen => {
+                if (filterNeedle) return;
+                if (isOpen) tagLayout.closed.delete(key); else tagLayout.closed.add(key);
+            }, populate);
+            if (expanded) populate();
             const update = change => { change(); saveTagLayout(); renderTagSections(key); };
             const move = by => update(() => {
                 const order = tagLayout.order;
@@ -1912,42 +2026,79 @@
             menu.setAttribute('aria-haspopup', 'menu');
             menu.setAttribute('aria-expanded', 'false');
             bindTreeMenu(header, menu, showMenu);
+            if (key === 'tag') bindTagDropZone(header, null);
             header.append(open);
             if (key === 'folders') {
-                const add = button('＋', createTagFolder, 'icon-btn tag-tree-action');
+                const add = button('＋', () => createTagFolder(), 'icon-btn tag-tree-action');
                 add.title = t('新建标签夹');
                 add.setAttribute('aria-label', add.title);
                 header.append(add);
-                content.replaceChildren(...records.map(folder => tagFolderNode(folder, sorted(folderTags.get(folder.id), key))));
-            } else content.replaceChildren(...records.map(record => tagEntry(key, record)));
+            }
             header.append(menu);
             section.append(header, content);
             if (focusSection === key) focus = menu;
-            return section;
-        }));
+            fragment.append(section);
+        }
+        if (filterNeedle && !fragment.childElementCount) {
+            fragment.append(el('div', t('未找到匹配标签'), 'tree-empty'));
+        }
+        box.replaceChildren(fragment);
         updateTagSelection();
+        if (state.view === 'tag') syncTreeSearchNav(totalFilteredMatches);
+        if (treeBox) treeBox.scrollTop = savedScroll;
         focus?.focus({ preventScroll: true });
     }
 
-    function tagFolderNode(folder, tags) {
+    function tagFolderNode(folder, tags, forceOpen = false) {
         const node = el('div', null, 'tag-folder');
         node.dataset.tagFolder = folder.id;
         const head = el('div', null, 'tree-row');
         const content = el('div', null, 'tree-children');
         content.id = `tag-folder-content-${folder.id}`;
-        const open = tagBranch(folder.name, tags.length, content, tagLayout.expandedFolders.has(folder.id), expanded => {
-            if (expanded) tagLayout.expandedFolders.add(folder.id); else tagLayout.expandedFolders.delete(folder.id);
-        });
-        const label = t('删除标签夹…');
-        bindTreeMenu(head, open, event => openTreeMenu(open, [[label, () => removeTagFolder(folder)]], event, t('标签夹操作')));
+        let populated = false;
+        const populate = () => {
+            if (populated) return;
+            populated = true;
+            content.replaceChildren();
+            appendTagEntriesChunked(content, 'tag', tags, 0);
+            updateTagSelection();
+        };
+        const expanded = forceOpen || tagLayout.expandedFolders.has(folder.id);
+        const open = tagBranch(folder.name, tags.length, content, expanded, isOpen => {
+            if (forceOpen) return;
+            if (isOpen) tagLayout.expandedFolders.add(folder.id); else tagLayout.expandedFolders.delete(folder.id);
+        }, populate);
+        if (expanded) populate();
+        bindTreeMenu(head, open, event => openTreeMenu(open, [
+            [t('重命名标签夹…'), () => renameTagFolder(folder)],
+            [t('删除标签夹…'), () => removeTagFolder(folder)]
+        ], event, t('标签夹操作')));
+        bindTagDropZone(node, folder.id);
         head.append(open);
-        content.append(...tags.map(record => tagEntry('tag', record)));
         node.append(head, content);
         return node;
     }
 
-    async function createTagFolder() {
-        const library = state.library.id;
+    async function assignTagToFolder(tagName, folderId) {
+        const library = state.library?.id;
+        if (!library) return;
+        const record = state.facets?.tags?.find(item => item.name === tagName);
+        if (record && (record.folder_id || null) === (folderId || null)) return;
+        await api.put(route('/catalog/tag-folder-assignment', library), { tag: tagName, folder_id: folderId || null });
+        if (state.library?.id !== library) return;
+        if (record) record.folder_id = folderId || null;
+        if (folderId) {
+            tagLayout.closed.delete('folders');
+            tagLayout.expandedFolders.add(folderId);
+            saveTagLayout();
+        }
+        if (state.view === 'tag' && $('tagSections')) renderTagSections();
+        else state.facets = null;
+    }
+
+    async function createTagFolder(initialTag = null) {
+        const library = state.library?.id;
+        if (!library) return;
         const name = await promptText(t('标签夹名称'));
         if (!name) return;
         if ([...name].length > 100) throw new Error(t('请输入 1 至 100 个字符的标签夹名称'));
@@ -1955,11 +2106,36 @@
         tagLayout.closed.delete('folders');
         tagLayout.expandedFolders.add(folder.id);
         saveTagLayout();
-        if (state.library?.id === library) await renderTree();
+        if (state.library?.id !== library) return;
+        if (state.facets?.tag_folders) {
+            state.facets.tag_folders = [...state.facets.tag_folders, folder];
+        }
+        if (initialTag) {
+            await assignTagToFolder(initialTag, folder.id);
+        } else if (state.view === 'tag' && $('tagSections')) {
+            renderTagSections();
+        } else {
+            await renderTree();
+        }
+    }
+
+    async function renameTagFolder(folder) {
+        const library = state.library?.id;
+        if (!library) return;
+        const name = await promptText(t('重命名标签夹'), folder.name);
+        if (!name || name === folder.name) return;
+        if ([...name].length > 100) throw new Error(t('请输入 1 至 100 个字符的标签夹名称'));
+        const updated = await api.patch(route(`/catalog/tag-folders/${encodeURIComponent(folder.id)}`, library), { name });
+        if (state.library?.id !== library) return;
+        const target = state.facets?.tag_folders?.find(item => item.id === folder.id);
+        if (target) target.name = updated.name;
+        if (state.view === 'tag' && $('tagSections')) renderTagSections();
+        else state.facets = null;
     }
 
     async function removeTagFolder(folder) {
-        const library = state.library.id;
+        const library = state.library?.id;
+        if (!library) return;
         if (!await actionDialog({
             message: t('删除标签夹「{name}」？', { name: folder.name }),
             detail: t('夹内标签会回到自定义标签，素材和原有标签会保留。'),
@@ -1968,11 +2144,20 @@
         await api.delete(route(`/catalog/tag-folders/${encodeURIComponent(folder.id)}`, library));
         tagLayout.expandedFolders.delete(folder.id);
         saveTagLayout();
-        if (state.library?.id === library) await renderTree();
+        if (state.library?.id !== library) return;
+        if (state.facets) {
+            state.facets.tag_folders = state.facets.tag_folders.filter(item => item.id !== folder.id);
+            for (const tag of state.facets.tags) {
+                if (tag.folder_id === folder.id) tag.folder_id = null;
+            }
+        }
+        if (state.view === 'tag' && $('tagSections')) renderTagSections();
+        else await renderTree();
     }
 
     async function moveTag(record) {
-        const library = state.library.id;
+        const library = state.library?.id;
+        if (!library || !state.facets) return;
         const dialog = $('tagFolderDialog');
         const select = $('tagFolderDestination');
         $('tagFolderPrompt').textContent = t('为「{name}」选择标签夹', { name: record.name });
@@ -1984,17 +2169,12 @@
         }));
         select.value = record.folder_id || '';
         dialog.returnValue = 'cancel';
+        if (dialog.open) dialog.close();
         dialog.showModal();
         await new Promise(resolve => dialog.addEventListener('close', resolve, { once: true }));
         const folderId = select.value || null;
-        if (dialog.returnValue !== 'ok' || folderId === record.folder_id) return;
-        await api.put(route('/catalog/tag-folder-assignment', library), { tag: record.name, folder_id: folderId });
-        if (folderId) {
-            tagLayout.closed.delete('folders');
-            tagLayout.expandedFolders.add(folderId);
-            saveTagLayout();
-        }
-        if (state.library?.id === library) await renderTree();
+        if (dialog.returnValue !== 'ok' || folderId === (record.folder_id || null)) return;
+        await assignTagToFolder(record.name, folderId);
     }
 
     function renderViewTabs() {
@@ -2014,26 +2194,113 @@
         return current === folderKey(path) ? setFilter({}) : setFilter({ folder: path });
     }
 
-    function folderSearchNode(item) {
-        const pathKey = folderKey(item.path);
-        const line = el('div', null, 'tree-row');
-        line.dataset.folder = item.path;
-        const selected = state.filter.folder ? folderKey(state.filter.folder) : null;
-        line.classList.toggle('sel', selected === pathKey);
-        const parts = item.path.split(/[/\\]/).filter(Boolean);
-        const name = parts.at(-1) || item.path;
-        const parent = parts.length > 1 ? parts.slice(-3, -1).join(' / ') : '';
-        const title = button(null, () => toggleFolderFilter(item.path), 'tree-search-item');
-        const head = el('div', null, 'tree-search-head');
-        head.append(el('span', name, 'tree-name'), el('span', item.count == null ? '' : number(item.count), 'tree-count'));
-        title.append(head);
-        if (parent) title.append(el('span', parent, 'tree-search-path'));
-        title.title = item.path;
-        title.setAttribute('aria-haspopup', 'menu');
-        title.setAttribute('aria-expanded', 'false');
-        bindTreeMenu(line, title, event => openFolderMenu(item, null, title, event));
-        line.append(title);
-        return line;
+    function syncTreeSearchNav(tagCount = 0) {
+        const nav = $('treeSearchNav');
+        const countEl = $('treeSearchCount');
+        const prevBtn = $('treeSearchPrev');
+        const nextBtn = $('treeSearchNext');
+        if (!nav || !countEl) return;
+        if (state.view === 'folder') {
+            const hasQuery = Boolean(folderSearchQuery.trim());
+            nav.classList.toggle('hidden', !hasQuery);
+            if (!hasQuery) return;
+            const total = folderMatches.length;
+            countEl.textContent = total ? `${folderMatchIndex + 1}/${total}` : '0/0';
+            countEl.classList.toggle('empty', total === 0);
+            if (prevBtn) { prevBtn.hidden = false; prevBtn.disabled = total <= 1; }
+            if (nextBtn) { nextBtn.hidden = false; nextBtn.disabled = total <= 1; }
+        } else if (state.view === 'tag') {
+            const hasQuery = Boolean(tagSearchQuery.trim());
+            nav.classList.toggle('hidden', !hasQuery);
+            if (!hasQuery) return;
+            countEl.textContent = String(tagCount);
+            countEl.classList.toggle('empty', tagCount === 0);
+            if (prevBtn) prevBtn.hidden = true;
+            if (nextBtn) nextBtn.hidden = true;
+        } else {
+            nav.classList.add('hidden');
+        }
+    }
+
+    function refreshFolderMatchHighlights(pulse = false) {
+        const matchKeys = new Set(folderMatches.map(item => folderKey(item.path)));
+        const activeKey = folderMatchIndex >= 0 && folderMatches[folderMatchIndex]
+            ? folderKey(folderMatches[folderMatchIndex].path) : null;
+        for (const [key, entry] of folderNodeByKey) {
+            if (!entry.line.isConnected) continue;
+            entry.line.classList.toggle('tree-match', matchKeys.has(key));
+            const isLocated = key === activeKey;
+            if (isLocated && pulse) {
+                entry.line.classList.remove('tree-located');
+                void entry.line.offsetWidth;
+            }
+            entry.line.classList.toggle('tree-located', isLocated);
+        }
+    }
+
+    async function locateFolderMatch(index, selectMatch = false) {
+        if (!folderMatches.length || state.view !== 'folder') {
+            folderMatchIndex = -1;
+            refreshFolderMatchHighlights(false);
+            syncTreeSearchNav();
+            return;
+        }
+        const total = folderMatches.length;
+        const nextIndex = ((index % total) + total) % total;
+        folderMatchIndex = nextIndex;
+        syncTreeSearchNav();
+        const rev = ++folderLocateRevision;
+        const match = folderMatches[nextIndex];
+        const ancestors = Array.isArray(match.ancestors) && match.ancestors.length ? match.ancestors : [match.path];
+        for (let i = 0; i < ancestors.length - 1; i++) {
+            const entry = folderNodeByKey.get(folderKey(ancestors[i]));
+            if (!entry || !entry.wrapper.isConnected) break;
+            await entry.ensureExpanded();
+            if (rev !== folderLocateRevision || state.view !== 'folder') return;
+        }
+        refreshFolderMatchHighlights(true);
+        const located = folderNodeByKey.get(folderKey(match.path));
+        if (located?.line?.isConnected) {
+            located.line.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        }
+        if (selectMatch) {
+            await setFilter({ folder: match.path });
+        }
+    }
+
+    async function runFolderSearch(selectOnLocate = false) {
+        folderSearchRequest?.abort();
+        folderSearchRequest = null;
+        const query = folderSearchQuery.trim();
+        const library = state.library?.id;
+        if (!library || state.view !== 'folder' || !query) {
+            folderLocateRevision++;
+            folderMatches = [];
+            folderMatchIndex = -1;
+            refreshFolderMatchHighlights(false);
+            syncTreeSearchNav();
+            return;
+        }
+        const controller = folderSearchRequest = new AbortController();
+        try {
+            const folders = await api.get(
+                route(`/catalog/folders?${new URLSearchParams({ q: query })}`, library),
+                { signal: controller.signal }
+            );
+            if (controller.signal.aborted || state.library?.id !== library || state.view !== 'folder') return;
+            folderMatches = folders.filter(entry => !isHiddenFolder(entry.path, null));
+            folderMatchIndex = folderMatches.length ? 0 : -1;
+            syncTreeSearchNav();
+            if (folderMatches.length) {
+                await locateFolderMatch(0, selectOnLocate);
+            } else {
+                refreshFolderMatchHighlights(false);
+            }
+        } catch (error) {
+            if (error?.name !== 'AbortError') throw error;
+        } finally {
+            if (folderSearchRequest === controller) folderSearchRequest = null;
+        }
     }
 
     async function renderTree() {
@@ -2043,10 +2310,13 @@
         const generation = ++directoryRevision;
         const library = state.library?.id;
         const box = $('tree');
+        const savedScroll = box ? box.scrollTop : 0;
         const searchWrap = $('treeSearchWrap');
+        const searchInput = $('treeSearch');
         if (!library) {
             $('treeLabel').hidden = true;
             if (searchWrap) searchWrap.hidden = true;
+            folderNodeByKey.clear();
             box.replaceChildren();
             return;
         }
@@ -2054,28 +2324,33 @@
         const label = { folder: '来源目录' }[state.view];
         section.hidden = !label;
         section.textContent = label ? t(label) : '';
-        if (searchWrap) searchWrap.hidden = state.view !== 'folder';
+        const showSearch = state.view === 'folder' || state.view === 'tag';
+        if (searchWrap) searchWrap.hidden = !showSearch;
+        if (searchInput && showSearch) {
+            const nextPlaceholder = state.view === 'folder' ? t('定位文件夹…') : t('筛选标签、UCS…');
+            searchInput.placeholder = nextPlaceholder;
+            searchInput.setAttribute('aria-label', nextPlaceholder);
+            const expectedVal = state.view === 'folder' ? folderSearchQuery : tagSearchQuery;
+            if (searchInput.value !== expectedVal) searchInput.value = expectedVal;
+        }
+        syncTreeSearchNav();
         if (state.view === 'folder') {
-            box.replaceChildren();
-            const query = folderSearchQuery.trim();
-            const endpoint = query
-                ? route(`/catalog/folders?${new URLSearchParams({ q: query })}`, library)
-                : route('/catalog/folders', library);
-            const folders = await api.get(endpoint);
+            const folders = await api.get(route('/catalog/folders', library));
             if (generation !== directoryRevision) return;
+            folderNodeByKey.clear();
             const visible = folders.filter(entry => !isHiddenFolder(entry.path, null));
-            if (query) {
-                if (!visible.length) {
-                    box.append(el('div', t('未找到匹配文件夹'), 'tree-empty'));
-                } else {
-                    for (const entry of visible) box.append(folderSearchNode(entry));
-                }
-            } else {
-                for (const entry of visible) box.append(folderNode(entry));
+            const fragment = document.createDocumentFragment();
+            for (const entry of visible) fragment.append(folderNode(entry));
+            box.replaceChildren(fragment);
+            box.scrollTop = savedScroll;
+            if (folderSearchQuery.trim()) {
+                void attempt(() => runFolderSearch(false));
             }
         } else {
-            box.replaceChildren();
-            if (state.view !== 'fav') {
+            folderNodeByKey.clear();
+            if (state.view === 'fav') {
+                box.replaceChildren();
+            } else {
                 const facets = await api.get(route('/catalog/facets', library));
                 if (generation !== directoryRevision) return;
                 state.facets = facets;
@@ -2083,18 +2358,22 @@
                 if (state.view === 'tag') {
                     const tagSections = el('div', null, 'tag-sections');
                     tagSections.id = 'tagSections';
-                    box.append(tagSections);
+                    box.replaceChildren(tagSections);
                     renderTagSections();
+                    box.scrollTop = savedScroll;
                 } else {
-                    box.append(button(t('新建分组…'), createGroup, 'view-item tree-command'));
+                    const fragment = document.createDocumentFragment();
+                    fragment.append(button(t('新建分组…'), createGroup, 'view-item tree-command'));
                     for (const group of facets.groups) {
                         const entry = button(group.name, () => (state.filter.group === group.id
                             ? setFilter({}) : setFilter({ group: group.id })), 'view-item');
                         entry.dataset.group = group.id;
                         entry.classList.toggle('sel', state.filter.group === group.id);
                         entry.title = group.name;
-                        box.append(entry);
+                        fragment.append(entry);
                     }
+                    box.replaceChildren(fragment);
+                    box.scrollTop = savedScroll;
                 }
             }
         }
@@ -2116,29 +2395,41 @@
         const children = el('div', null, 'tree-children');
         children.hidden = true;
         let loaded = false;
+        let loadingPromise = null;
         const showChildren = async (open, focusLeaf = false) => {
             if (!loaded) {
-                expand.disabled = true;
-                try {
-                    const rows = await api.get(route(`/catalog/folders?${new URLSearchParams({ folder: item.path })}`, library));
-                    if (state.library?.id !== library || !wrapper.isConnected) return;
-                    const origin = root ?? item.path;
-                    const visible = rows.filter(row => !isHiddenFolder(row.path, origin));
-                    children.append(...visible.map(row => folderNode(row, origin)));
-                    loaded = true;
-                    if (!visible.length) {
-                        expand.classList.add('leaf');
-                        if (focusLeaf) title.focus({ preventScroll: true });
-                        return;
-                    }
-                } finally {
-                    expand.disabled = false;
+                if (loadingPromise) {
+                    await loadingPromise;
+                } else {
+                    expand.disabled = true;
+                    loadingPromise = (async () => {
+                        try {
+                            const rows = await api.get(route(`/catalog/folders?${new URLSearchParams({ folder: item.path })}`, library));
+                            if (state.library?.id !== library || !wrapper.isConnected) return;
+                            const origin = root ?? item.path;
+                            const visible = rows.filter(row => !isHiddenFolder(row.path, origin));
+                            const fragment = document.createDocumentFragment();
+                            for (const row of visible) fragment.append(folderNode(row, origin));
+                            children.append(fragment);
+                            loaded = true;
+                            if (!visible.length) {
+                                expand.classList.add('leaf');
+                                if (focusLeaf) title.focus({ preventScroll: true });
+                            }
+                        } finally {
+                            expand.disabled = false;
+                            loadingPromise = null;
+                        }
+                    })();
+                    await loadingPromise;
                 }
+                if (!loaded || expand.classList.contains('leaf')) return;
             }
             children.hidden = !open;
             if (open) expandedFolders.add(pathKey); else expandedFolders.delete(pathKey);
             expand.setAttribute('aria-expanded', String(open));
             expand.setAttribute('aria-label', open ? t('折叠目录') : t('展开目录'));
+            if (open && folderMatches.length) refreshFolderMatchHighlights(false);
         };
         const expand = button('', () => showChildren(children.hidden, true), 'tree-expand');
         expand.setAttribute('aria-expanded', 'false');
@@ -2152,6 +2443,9 @@
         bindTreeMenu(line, title, event => openFolderMenu(item, root, title, event));
         line.append(expand, title);
         wrapper.append(line, children);
+        const nodeHandle = { wrapper, line, ensureExpanded: () => showChildren(true, false) };
+        folderNodeByKey.set(pathKey, nodeHandle);
+        if (item.canonical_path) folderNodeByKey.set(folderKey(item.canonical_path), nodeHandle);
         if (expandedFolders.has(pathKey) || selected?.startsWith(`${pathKey}/`)) {
             queueMicrotask(() => { if (wrapper.isConnected) attempt(() => showChildren(true)); });
         }
@@ -2500,6 +2794,7 @@
         $('textPrompt').textContent = label;
         $('textValue').value = initial;
         dialog.returnValue = '';
+        if (dialog.open) dialog.close();
         dialog.showModal();
         $('textValue').select();
         return new Promise(resolve => {
@@ -2546,13 +2841,17 @@
         const dialog = $('assetInfoDialog');
         $('assetTitle').value = item.title || '';
         $('assetNotes').value = item.description || '';
-        $('assetTags').value = item.tags.join(', ');
+        $('assetTags').value = (item.tags || []).join(', ');
         dialog.returnValue = '';
+        if (dialog.open) dialog.close();
         dialog.showModal();
         await new Promise(resolve => dialog.addEventListener('close', resolve, { once: true }));
         if (dialog.returnValue !== 'ok') return;
-        const value = { title: $('assetTitle').value.trim(), description: $('assetNotes').value.trim(),
-            tags: $('assetTags').value.split(/[,，]/).map(value => value.trim()).filter(Boolean) };
+        const value = {
+            title: $('assetTitle').value.trim(),
+            description: $('assetNotes').value.trim(),
+            tags: [...new Set($('assetTags').value.split(/[,，]/).map(tag => tag.trim()).filter(Boolean))]
+        };
         await mutate('metadata', value, [item.id]);
         if (state.selected?.id === item.id) {
             Object.assign(state.selected, value);
@@ -2604,7 +2903,11 @@
             $('bulkDialog').close();
         }
         renderBulkActions();
-        await Promise.all([loadItems(true), renderTree()]);
+        const needsTreeRefresh = action === 'remove'
+            || ((action === 'tags' || action === 'metadata') && state.view === 'tag')
+            || ((action === 'group' || action === 'ungroup') && state.view === 'group');
+        if (!needsTreeRefresh && action !== 'favorite') state.facets = null;
+        await Promise.all([loadItems(true), needsTreeRefresh && renderTree()]);
         say(t('已更新 {count} 条记录', { count: result.updated }));
     }
 
@@ -3411,25 +3714,65 @@
         });
         const treeSearch = $('treeSearch');
         if (treeSearch) {
-            const applyFolderSearch = (delay = 120) => {
+            const applyTreeSearch = (delay = 90, selectMatch = false) => {
                 clearTimeout(folderSearchTimer);
                 folderSearchTimer = setTimeout(() => {
                     folderSearchTimer = null;
-                    folderSearchQuery = treeSearch.value;
-                    if (state.view === 'folder') attempt(renderTree);
+                    if (state.view === 'folder') {
+                        folderSearchQuery = treeSearch.value;
+                        attempt(() => runFolderSearch(selectMatch));
+                    } else if (state.view === 'tag') {
+                        tagSearchQuery = treeSearch.value;
+                        renderTagSections();
+                    }
                 }, delay);
             };
-            treeSearch.oninput = () => applyFolderSearch(120);
-            treeSearch.onsearch = () => applyFolderSearch(0);
-            treeSearch.onkeydown = event => {
-                if (event.key === 'Escape' && treeSearch.value) {
-                    event.stopPropagation();
-                    treeSearch.value = '';
-                    applyFolderSearch(0);
-                } else if (event.key === 'Enter' && !event.isComposing) {
-                    applyFolderSearch(0);
+            const clearTreeSearch = () => {
+                clearTimeout(folderSearchTimer);
+                folderSearchTimer = null;
+                treeSearch.value = '';
+                if (state.view === 'folder') {
+                    folderSearchQuery = '';
+                    attempt(() => runFolderSearch(false));
+                } else if (state.view === 'tag') {
+                    tagSearchQuery = '';
+                    renderTagSections();
                 }
             };
+            treeSearch.oninput = event => {
+                if (event.isComposing) return;
+                applyTreeSearch(state.view === 'tag' ? 40 : 90, false);
+            };
+            treeSearch.addEventListener('compositionend', () => applyTreeSearch(40, false));
+            treeSearch.onkeydown = event => {
+                if (event.isComposing) return;
+                if (event.key === 'Escape' && treeSearch.value) {
+                    event.stopPropagation();
+                    clearTreeSearch();
+                } else if (event.key === 'Enter' && state.view === 'folder') {
+                    event.preventDefault();
+                    if (folderMatches.length && folderSearchQuery.trim() === treeSearch.value.trim()) {
+                        const current = folderMatches[folderMatchIndex];
+                        const alreadySelected = current && state.filter.folder && folderKey(state.filter.folder) === folderKey(current.path);
+                        if (alreadySelected && folderMatches.length > 1) {
+                            attempt(() => locateFolderMatch(folderMatchIndex + (event.shiftKey ? -1 : 1), true));
+                        } else if (current) {
+                            attempt(() => locateFolderMatch(folderMatchIndex, true));
+                        }
+                    } else {
+                        applyTreeSearch(0, true);
+                    }
+                } else if ((event.key === 'ArrowDown' || event.key === 'F3') && state.view === 'folder' && folderMatches.length) {
+                    event.preventDefault();
+                    attempt(() => locateFolderMatch(folderMatchIndex + (event.shiftKey ? -1 : 1), false));
+                } else if (event.key === 'ArrowUp' && state.view === 'folder' && folderMatches.length) {
+                    event.preventDefault();
+                    attempt(() => locateFolderMatch(folderMatchIndex - 1, false));
+                }
+            };
+            on('treeSearchPrev', () => folderMatches.length && locateFolderMatch(folderMatchIndex - 1, false));
+            on('treeSearchNext', () => folderMatches.length && locateFolderMatch(folderMatchIndex + 1, false));
+            on('treeSearchClear', () => { clearTreeSearch(); treeSearch.focus({ preventScroll: true }); });
         }
         document.querySelectorAll('[data-sort]').forEach(node => {
             node.onclick = () => attempt(async () => {
@@ -3514,14 +3857,21 @@
                 await addFiles(result.files, library);
             });
         });
-        on('btnBulk', async () => { await fillBulkGroups(); $('bulkDialog').showModal(); });
+        on('btnBulk', async () => {
+            await fillBulkGroups();
+            const dialog = $('bulkDialog');
+            if (dialog.open) dialog.close();
+            dialog.showModal();
+        });
         on('closeBulk', () => $('bulkDialog').close());
         on('bulkFavorite', () => mutate('favorite', true));
         on('bulkUnfavorite', () => mutate('favorite', false));
         on('bulkRemove', () => mutate('remove', null));
         on('bulkTags', async () => {
             const text = await promptText(t('标签，用逗号分隔'));
-            if (text) await mutate('tags', text.split(/[,，]/).map(value => value.trim()).filter(Boolean));
+            if (!text) return;
+            const tags = [...new Set(text.split(/[,，]/).map(value => value.trim()).filter(Boolean))];
+            if (tags.length) await mutate('tags', tags);
         });
         on('bulkAddGroup', () => $('bulkGroups').value && mutate('group', $('bulkGroups').value));
         on('btnNewGroup', createGroup);

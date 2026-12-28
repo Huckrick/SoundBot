@@ -3,13 +3,28 @@ SoundBot native audio notices
 
 This software dynamically loads FFmpeg 8.1.4, built from unmodified source
 under LGPL-2.1-or-later. The license and configuration are in native-media/.
-Corresponding source is available from the SoundBot v2.0.2 Release assets:
-https://github.com/Huckrick/SoundBot/releases/tag/v2.0.2
+Corresponding source for SoundBot v2.1.1:
+https://github.com/Huckrick/SoundBot/releases/download/v2.1.1/ffmpeg-8.1.4.tar.xz
 Upstream project: https://ffmpeg.org/
+
+The Windows build uses the MinGW-w64 toolchain. The winpthreads notice
+is included in native-media/winpthreads-COPYING.txt on Windows.
+https://github.com/mingw-w64/mingw-w64/tree/master/mingw-w64-libraries/winpthreads
 
 On Windows, SoundBot loads the official SQLite 3.55.0 x64 library (public
 domain). On macOS, SoundBot uses the system SQLite library.
 https://www.sqlite.org/copyright.html
+
+VST 3 effect hosting
+--------------------
+VST is a trademark of Steinberg Media Technologies GmbH.
+VST 3.8.0 build 66 interface definitions (MIT) are used through Micah
+Johnston's vst3 0.3.0 and com-scrape-types 0.1.1 (MIT OR Apache-2.0).
+Source and original licenses are identified in the installed resources at
+backend/soundbot-backend/licenses/rust-worker/vst3-0.3.0/SOURCE.md.
+https://github.com/steinbergmedia/vst3_pluginterfaces/tree/v3.8.0_build_66
+https://github.com/coupler-rs/vst3-rs/tree/b2a45f2d40e602eff5a224b41613735388868590
+Third-party plug-ins are installed separately under their own licenses.
 
 libebur128 filter coefficient calculation
 ----------------------------------------

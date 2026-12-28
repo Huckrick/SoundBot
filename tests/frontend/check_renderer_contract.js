@@ -295,6 +295,16 @@ async function main() {
     'renderRows must clear rowPool before assigning rowWindow so visiblePreviews() runs on initial render');
   assert(!workspace.includes('peaks: miniFor(item)'),
     'wholeDrag must unpack peaks and channelPeaks from miniFor(item) instead of passing a preview object');
+  assert(workspace.includes('function locateFolderMatch(') && workspace.includes('folderNodeByKey') &&
+    indexHtml.includes('id="treeSearchNav"') && indexHtml.includes('id="treeSearchNext"'),
+    'folder search must locate matches directly inside the hierarchy tree');
+  assert(workspace.includes('appendTagEntriesChunked(') && workspace.includes('bindTagDropZone(') &&
+    workspace.includes('renameTagFolder('),
+    'tag sidebar must support chunked/lazy rendering, drag-drop, and tag folder rename');
+  assert(timeline.includes('function evalCurve(') && timeline.includes('function shapeFromMidY(') &&
+    timeline.includes('function showCurvePopover(') && timeline.includes('clip-fade-bend') &&
+    timeline.includes('crossfade-bend') && timeline.includes('crossfade_override_shapes'),
+    'Workbench timeline must support visual fade/crossfade curve popovers and continuous curvature handles');
   assert(!indexHtml.includes('id="wIn"') && !indexHtml.includes('id="wOut"') && !indexHtml.includes('class="wave-times"'),
     'waveform in/out horizontal bar should stay removed');
   assert(timeline.includes("delivery === 'wwise_new'") && timeline.includes("soundbot-workbench-host"),

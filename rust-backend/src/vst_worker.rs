@@ -2,6 +2,8 @@
 
 //! VST3 processors run in a child process. COM pointers and third-party
 //! module lifetimes never cross the worker's stdio boundary.
+//! ABI: Steinberg VST 3.8.0 (MIT) via coupler-rs/vst3-rs (MIT OR Apache-2.0).
+//! See ../vendor/vst3/SOURCE.md for pinned sources and license texts.
 
 use std::collections::BTreeMap;
 #[cfg(target_os = "macos")]

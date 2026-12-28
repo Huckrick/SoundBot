@@ -10,9 +10,15 @@ SoundBot は、ゲームオーディオ制作向けの無料のオープンソ�
 
 内蔵 EQ の拡大エディター。試聴しながらスペクトラムを確認し、波形の再生位置と左右のレベルも見られます。
 
-## v2.1.0 の主な新機能と汎用 MCP 連携
+## v2.1.1 の変更点
 
-対象バージョンは **v2.1.0** です。[v2.1.0 の公式リリースページ](https://github.com/Huckrick/SoundBot/releases/tag/v2.1.0) で Windows / macOS インストーラーとチェックサムを確認できます。
+対象バージョンは **v2.1.1** です。[v2.1.1 の公式リリースページ](https://github.com/Huckrick/SoundBot/releases/tag/v2.1.1) で Windows / macOS インストーラーとチェックサムを確認できます。
+
+- フォルダー検索では該当する階層が自動で開きます。上下矢印キーや F3 で候補を移動し、Enter で選択できます。
+- タグや UCS 分類を絞り込み、タグをドラッグして整理できます。タグフォルダーの名前は右クリックで変更できます。
+- タイムラインでフェードイン、フェードアウト、クロスフェードのカーブを直接ドラッグして調整できます。試聴と書き出しには同じカーブが適用されます。
+
+## ライブラリと MCP 連携
 
 - **ネイティブ Rust 2024 + FFmpeg 8 ＆ 無限スクロールライブラリ**：SQLite 読み取りプール、カバリングインデックスによるカーソル検索、並列バッチ波形デコード、SHA-256 重複排除アートワークキャッシュ、先読みプリロード付き無限仮想スクロールにより、1 万件以上の効果音も軽快に閲覧・検索できます。左サイドバーでは階層をまたいだフォルダー名検索にも対応しました。
 - **真のモノラル／ステレオ HiDPI 波形 ＆ 6400% 高精細ズーム**：連続アンチエイリアス・ベクター波形と、ズーム範囲のみを高速読み込みする双極 `[min, max]` 波形（最大 6400%）により拡大してもモザイクになりません。専用の `L` / `R` / `M` チャンネルラベル列で波形との重なりを防ぎ、高速ドラッグでも確実に範囲選択できます。
@@ -33,6 +39,8 @@ SoundBot は、ゲームオーディオ制作向けの無料のオープンソ�
 | Windows 10/11、x64 | `SoundBot-Setup-<バージョン>.exe` | インストーラーを開き、現在のユーザーが書き込めるフォルダにインストールします。 |
 
 ダウンロードしたファイルの SHA-256 は、macOS では `shasum -a 256 <ファイル>`、Windows の PowerShell では `Get-FileHash -Algorithm SHA256 <ファイル>` で確認できます。同じリリースの `SHA256SUMS.txt` と照合してください。OS によって起動がブロックされた場合は、リリースノートで署名の状況を確認してください。
+
+SoundBot は [FFmpeg](https://ffmpeg.org/) 8.1.4 の共有ライブラリを LGPL-2.1-or-later の下で使用しています。[対応するソースコード](https://github.com/Huckrick/SoundBot/releases/download/v2.1.1/ffmpeg-8.1.4.tar.xz)
 
 ## 使い方
 
@@ -100,8 +108,10 @@ macOS では、保護されたフォルダを選ぶとアクセス許可を求�
 
 ## 開発者と謝辞
 
-SoundBot は **Huckrick** が開発・メンテナンスしており、ソースコードは GPL-3.0-or-later で公開しています。**設定 → 診断とバージョン情報** では、開発者、同梱フォント MiSans の利用条件、各コンポーネントの出典、コミュニティへの謝辞を確認できます。 [クレジットと出典](docs/credits.md) · [ライセンス](LICENSE) · [サードパーティーのライセンス表示](tests/build/licenses/THIRD_PARTY_AUDIO_NOTICES.txt)
+SoundBot は **Huckrick** が開発・メンテナンスしており、ソースコードは GPL-3.0-or-later で公開しています。**設定 → 診断とバージョン情報** では、開発者、同梱フォント MiSans の利用条件、各コンポーネントの出典、コミュニティへの謝辞を確認できます。 [クレジットと出典](docs/credits.md) · [ライセンス](LICENSE) · [サードパーティーのライセンス表示](tests/build/licenses/RUST_AUDIO_NOTICES.txt)
+
+VST は Steinberg Media Technologies GmbH の商標です。SoundBot は [vst3-rs](rust-backend/vendor/vst3/SOURCE.md)（MIT または Apache-2.0）を介して VST 3 インターフェース（MIT）を使用します。別途導入するプラグインにはそれぞれのライセンスが適用されます。
 
 ## ビルドとリリース
 
-ビルドには Python 3.12 と Node.js 24 を使用します。GitHub Actions は各 OS の環境でインストーラーをビルド・検証し、チェックサムとビルドの来歴情報を添えたリリースの下書きを用意します。 [ビルドとリリースの手順](docs/build-and-retrieval.md) · [配布時の確認項目](docs/release-review.md)
+リリース用のビルドには Rust 1.100.1 と Node.js 24.22.3 を使用し、フォントの準備と検証には Python 3.12 を使用します。GitHub Actions で両 OS のインストーラーを検証した後、チェックサムと FFmpeg の対応ソースを添えて公開します。 [ビルド手順](README.en.md#build-from-source) · [リリースワークフロー](.github/workflows/native-release.yml)

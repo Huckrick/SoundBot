@@ -1,8 +1,8 @@
 /**
- * SoundBot - AI 音效管理器 (PyInstaller 一体化版本)
+ * SoundBot · Electron desktop shell and native Rust backend
  * Copyright (C) 2026 Huckrick and SoundBot contributors
  *
- * 前后端一体化打包，无需单独安装 Python 环境
+ * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
 const { app, BrowserWindow, Menu, ipcMain, dialog, protocol, shell, safeStorage, session, nativeImage, clipboard } = require('electron');
@@ -17,16 +17,20 @@ const audioCapabilityManifest = require('./config/audio_capabilities.json');
 const supportedAudioExtensions = new Set(Object.keys(audioCapabilityManifest.formats || {}));
 const supportedAudioFilterExtensions = [...supportedAudioExtensions].map((value) => value.slice(1));
 const projectUrl = 'https://github.com/Huckrick/SoundBot';
+const releaseSource = `${projectUrl}/blob/v${app.getVersion()}`;
 const creditLinks = Object.freeze({
   source: projectUrl,
-  license: `${projectUrl}/blob/main/LICENSE`,
-  credits: `${projectUrl}/blob/main/docs/credits.md`,
+  license: `${releaseSource}/LICENSE`,
+  credits: `${releaseSource}/docs/credits.md`,
   misans: 'https://hyperos.mi.com/font/en/about/',
   'misans-license': 'https://hyperos.mi.com/font/en/download/',
-  audio: `${projectUrl}/blob/main/tests/build/licenses/RUST_AUDIO_NOTICES.txt`,
+  audio: `${releaseSource}/tests/build/licenses/RUST_AUDIO_NOTICES.txt`,
+  vst3: 'https://github.com/steinbergmedia/vst3_pluginterfaces/blob/v3.8.0_build_66/LICENSE.txt',
+  'vst3-rs': `${releaseSource}/rust-backend/vendor/vst3/SOURCE.md`,
+  'ffmpeg-source': `${projectUrl}/releases/download/v${app.getVersion()}/ffmpeg-8.1.4.tar.xz`,
   loudness: 'https://github.com/jiixyj/libebur128/blob/master/COPYING',
   ucs: 'https://universalcategorysystem.com/',
-  middleware: `${projectUrl}/blob/main/docs/middleware.md`,
+  middleware: `${releaseSource}/docs/middleware.md`,
   issues: `${projectUrl}/issues`
 });
 

@@ -1,5 +1,6 @@
 /* Live mono/stereo metering using BS.1770 gating and EBU Tech 3342 LRA.
- * The distribution notice records the K-weighting filter attribution.
+ * K-weighting coefficients adapted from libebur128, © 2011 Jan Kokemüller (MIT).
+ * https://github.com/jiixyj/libebur128 · tests/build/licenses/RUST_AUDIO_NOTICES.txt
  */
 const absoluteGate = -70;
 const binSize = 0.1;

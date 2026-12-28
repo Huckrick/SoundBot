@@ -54,17 +54,32 @@ function stageLicenses(bundle) {
     '--manifest-path', manifest, '--filter-platform', target], { capture: true }));
   const dependencies = new Set(metadata.resolve.nodes.map(node => node.id));
   dependencies.delete(metadata.resolve.root);
+  const inventory = [];
+  const objcCrates = new Set(['objc2', 'objc2-encode', 'objc2-foundation', 'objc2-core-foundation', 'objc2-app-kit', 'dispatch2']);
   for (const crate of metadata.packages.filter(crate => dependencies.has(crate.id))) {
     const source = dirname(crate.manifest_path);
     const destination = join(bundle, 'licenses', 'rust-worker', `${crate.name}-${crate.version}`);
     mkdirSync(destination, { recursive: true });
-    const notices = readdirSync(source, { withFileTypes: true })
-      .filter(entry => entry.isFile() && /^(license|copying|notice|copyright)/i.test(entry.name))
-      .map(entry => entry.name);
-    if (crate.license_file) notices.push(crate.license_file);
-    for (const notice of new Set(notices)) copyFileSync(join(source, notice), join(destination, basename(notice)));
-    writeFileSync(join(destination, 'package-license.txt'), (crate.license ?? 'See license file') + '\n');
+    const files = readdirSync(source, { withFileTypes: true })
+      .filter(entry => entry.isFile() && /^(licen[sc]e|copying|notice|copyright|unlicense)/i.test(entry.name))
+      .map(entry => join(source, entry.name));
+    if (crate.license_file) files.push(resolve(source, crate.license_file));
+    if (!files.length && objcCrates.has(crate.name) && crate.license?.split(' OR ').includes('MIT')) {
+      files.push(join(root, 'tests/build/licenses/objc2-MIT.txt'));
+    }
+    if (!files.length) throw new Error(`No license text for ${crate.name} ${crate.version}`);
+    if (crate.name === 'vst3') files.push(join(source, 'SOURCE.md'));
+    const notices = [];
+    for (const file of new Set(files)) {
+      if (!readFileSync(file).length) throw new Error(`Empty license or notice: ${file}`);
+      copyFileSync(file, join(destination, basename(file)));
+      notices.push(basename(file));
+    }
+    const license = crate.license ?? 'See license file';
+    writeFileSync(join(destination, 'package-license.txt'), license + '\n');
+    inventory.push({ name: crate.name, version: crate.version, license, repository: crate.repository, notices });
   }
+  writeJson(join(bundle, 'licenses', 'rust-worker.json'), { target, packages: inventory });
 }
 
 function copyLibraries(source, destination) {
@@ -173,6 +188,11 @@ function main() {
       config.artifactName = windows ? 'SoundBot-Setup-${version}.${ext}' : 'SoundBot-${version}-${arch}.${ext}';
       config.extraResources = config.extraResources.filter(item => !['licenses/ffmpeg', 'licenses/THIRD_PARTY_AUDIO_NOTICES.txt'].includes(item.to));
       config.extraResources.push({ from: join(media, 'licenses'), to: 'licenses/native-media' });
+      if (windows) {
+        config.extraResources.push({
+          from: 'tests/build/licenses/winpthreads-COPYING.txt', to: 'licenses/native-media/winpthreads-COPYING.txt',
+        });
+      }
       config.extraResources.push({ from: 'tests/build/licenses/RUST_AUDIO_NOTICES.txt', to: 'licenses/RUST_AUDIO_NOTICES.txt' });
     } else {
       config.appId = 'com.soundbot.app.rust-preview';

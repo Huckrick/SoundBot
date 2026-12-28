@@ -312,6 +312,31 @@ impl Library {
         Ok((!rows.is_empty()).then(|| json!({"id":folder,"name":name})))
     }
 
+    pub fn rename_tag_folder(&self, project: &str, folder: &str, name: &str) -> Result<Option<Value>> {
+        let name = ComposingNormalizer::new_nfc().normalize(name.trim());
+        ensure!(
+            !name.is_empty() && name.chars().count() <= 100 && !name.chars().any(char::is_control),
+            "Invalid tag folder name"
+        );
+        let name_key = fold(&name);
+        let db = self.connect()?;
+        db.transaction(|| {
+            let updated = db.query(
+                "UPDATE OR IGNORE library_tag_folders SET name=?, name_key=?
+                 WHERE project_id=? AND id=? RETURNING id",
+                &[Text(&name), Text(&name_key), Text(project), Text(folder)],
+            )?;
+            if !updated.is_empty() {
+                return Ok(Some(json!({"id": folder, "name": name})));
+            }
+            let existing = db.query(
+                "SELECT id FROM library_tag_folders WHERE project_id=? AND id=?",
+                &[Text(project), Text(folder)],
+            )?;
+            Ok(existing.is_empty().then_some(Value::Null))
+        })
+    }
+
     pub fn detach_tag_folder(&self, project: &str, folder: &str) -> Result<bool> {
         let rows = self.connect()?.query(
             "DELETE FROM library_tag_folders WHERE project_id=? AND id=? RETURNING id",

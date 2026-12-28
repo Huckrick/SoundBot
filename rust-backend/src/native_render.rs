@@ -42,6 +42,10 @@ struct Clip {
     fade_in_curve: Option<String>,
     fade_out_curve: Option<String>,
     #[serde(default)]
+    fade_in_shape: f64,
+    #[serde(default)]
+    fade_out_shape: f64,
+    #[serde(default)]
     pan: Vec<(f64, f64)>,
     #[serde(default)]
     effects: Vec<Value>,
@@ -63,7 +67,11 @@ struct Track {
     auto_crossfade: bool,
     crossfade_curve: Option<String>,
     #[serde(default)]
+    crossfade_shape: f64,
+    #[serde(default)]
     crossfade_overrides: Vec<(usize, usize, String)>,
+    #[serde(default)]
+    crossfade_override_shapes: Vec<(usize, usize, f64)>,
 }
 
 #[derive(Deserialize)]
@@ -195,10 +203,21 @@ fn clip_plan(clip: &Clip, path: &Path, rate: u32, origin: u64) -> Result<Value> 
     )?;
     let fade_in = time_frames(clip.fade_in, rate)?;
     let fade_out = time_frames(clip.fade_out, rate)?;
+    let fade_in_shape = if clip.fade_in_shape.is_finite() {
+        clip.fade_in_shape.clamp(-1.0, 1.0)
+    } else {
+        0.0
+    };
+    let fade_out_shape = if clip.fade_out_shape.is_finite() {
+        clip.fade_out_shape.clamp(-1.0, 1.0)
+    } else {
+        0.0
+    };
     Ok(json!({
         "path":path,"start":start,"frames":frames,"source_start":source_start,
         "gain":gain_db(clip.gain)?,"fade_in":(fade_in>0).then_some(fade_in),"fade_out":(fade_out>0).then_some(fade_out),
         "fade_in_curve":clip.fade_in_curve.as_deref().unwrap_or("linear"),"fade_out_curve":clip.fade_out_curve.as_deref().unwrap_or("linear"),
+        "fade_in_shape":fade_in_shape,"fade_out_shape":fade_out_shape,
         "pan":clip.pan,"effects":clip.effects
     }))
 }
@@ -336,10 +355,22 @@ fn mix_plan(
                 clips.push(clip_plan(&clip, &path, rate, mix_start)?)
             }
         }
+        let crossfade_shape = if track.crossfade_shape.is_finite() {
+            track.crossfade_shape.clamp(-1.0, 1.0)
+        } else {
+            0.0
+        };
+        let crossfade_override_shapes: Vec<(usize, usize, f64)> = track
+            .crossfade_override_shapes
+            .into_iter()
+            .filter_map(|(a, b, s)| s.is_finite().then_some((a, b, s.clamp(-1.0, 1.0))))
+            .collect();
         tracks.push(json!({
             "clips":clips,"gain":gain_db(track.gain)?,"channels":track.channels,
             "auto_crossfade":track.auto_crossfade,"crossfade_curve":track.crossfade_curve.as_deref().unwrap_or("linear"),
-            "crossfade_overrides":track.crossfade_overrides,"effects":track.effects
+            "crossfade_shape":crossfade_shape,
+            "crossfade_overrides":track.crossfade_overrides,"crossfade_override_shapes":crossfade_override_shapes,
+            "effects":track.effects
         }));
     }
     let tail = if request.include_tail { tail } else { 0 };

@@ -38,6 +38,7 @@
     let snap = true;
     let autoCrossfade = true;
     let crossfadeCurve = 'equal_power';
+    let crossfadeShape = 0;
     let zoom = 1;
     let zoomReference = 8;
     let editingClip = false;
@@ -60,7 +61,7 @@
     const startAt = time => Math.max(0, snap ? Math.round(time / grid) * grid : time);
     const makeTrack = ({ name, label, number: trackNumber, clips = [] }) => ({
         id: crypto.randomUUID(), name, label, trackNumber, clips, mute: false, solo: false,
-        gain: 0, channels: null, effects: fx.create(), crossfades: new Map()
+        gain: 0, channels: null, effects: fx.create(), crossfades: new Map(), crossfadeShapes: new Map()
     });
     const trackName = track => track.name || t(track.label, { count: track.trackNumber });
     const duration = () => Math.max(0, ...tracks.flatMap(track => track.clips.map(clip => clip.start + clip.duration)));
@@ -168,6 +169,7 @@
         zoomReference = 8;
         autoCrossfade = true;
         crossfadeCurve = 'equal_power';
+        crossfadeShape = 0;
         $('dawTracks').scrollLeft = 0;
         dirtyState(false);
         renderLog();
@@ -685,6 +687,7 @@
                     zoomReference = 8;
                     autoCrossfade = true;
                     crossfadeCurve = 'equal_power';
+                    crossfadeShape = 0;
                     $('dawTracks').scrollLeft = 0;
                     dirtyState(false);
                 }
@@ -699,12 +702,13 @@
             }
             const mainClip = { id: crypto.randomUUID(), name: selected.name, middleware_token: selected.token,
                 duration: selected.duration, maxDuration: selected.duration, offset: 0, start: 0,
-                gain: 0, fade_in: 0, fade_out: 0 };
+                gain: 0, fade_in: 0, fade_out: 0, fade_in_shape: 0, fade_out_shape: 0 };
             tracks = [makeTrack({ label: '主源', clips: [mainClip] })];
             zoom = 1;
             zoomReference = timelineLength();
             autoCrossfade = true;
             crossfadeCurve = 'equal_power';
+            crossfadeShape = 0;
             $('dawTracks').scrollLeft = 0;
             selectedTrack = tracks[0].id;
             selectedClip = mainClip.id;
@@ -743,10 +747,39 @@
         smooth: ['S 曲线', x => x * x * (3 - 2 * x)]
     };
 
+    function evalCurve(name, x, shape = 0) {
+        const fn = curves[name]?.[1] || curves.linear[1];
+        const base = limit(fn(limit(x, 0, 1)), 0, 1);
+        if (!Number.isFinite(shape) || Math.abs(shape) < 1e-6) return base;
+        return Math.pow(base, Math.pow(4, -limit(shape, -1, 1)));
+    }
+
+    function evalCrossfadeOut(name, x, shape = 0) {
+        const activeShape = Number.isFinite(shape) && Math.abs(shape) >= 1e-6 ? limit(shape, -1, 1) : 0;
+        if (name === 'equal_power' || activeShape !== 0) {
+            return evalCurve(name, 1 - x, activeShape);
+        }
+        return 1 - evalCurve(name, x, 0);
+    }
+
+    function shapeFromMidY(name, midY) {
+        const base = limit((curves[name]?.[1] || curves.linear[1])(0.5), 0.02, 0.98);
+        const y = limit(midY, 0.03, 0.97);
+        const exponent = Math.log(y) / Math.log(base);
+        if (!Number.isFinite(exponent) || exponent <= 0) return 0;
+        const raw = -Math.log(exponent) / Math.log(4);
+        return Math.abs(raw) < 0.03 ? 0 : limit(Math.round(raw * 100) / 100, -1, 1);
+    }
+
+    const formatShape = shape => {
+        const pct = Math.round((Number(shape) || 0) * 100);
+        return pct > 0 ? `+${pct}%` : `${pct}%`;
+    };
+
     function curveLine(fn) {
-        return Array.from({ length: 25 }, (_, i) => {
-            const x = i / 24;
-            return `${i ? 'L' : 'M'}${x * 100} ${(1 - fn(x)) * 40}`;
+        return Array.from({ length: 49 }, (_, i) => {
+            const x = i / 48;
+            return `${i ? 'L' : 'M'}${(x * 100).toFixed(2)} ${((1 - fn(x)) * 40).toFixed(2)}`;
         }).join(' ');
     }
 
@@ -755,6 +788,34 @@
             class: className, 'aria-hidden': 'true' });
         graph.append(...paths.map(d => svg('path', { d, 'vector-effect': 'non-scaling-stroke' })));
         return graph;
+    }
+
+    function curveMiniPreview(curveKey, mode = 'fade_in', shape = 0) {
+        const graphic = svg('svg', { viewBox: '0 0 32 20', 'aria-hidden': 'true' });
+        const build = fn => Array.from({ length: 17 }, (_, i) => {
+            const x = i / 16;
+            return `${i ? 'L' : 'M'}${(2 + x * 28).toFixed(2)} ${(18 - fn(x) * 16).toFixed(2)}`;
+        }).join(' ');
+        if (mode === 'crossfade') {
+            graphic.append(
+                svg('path', { d: build(x => evalCurve(curveKey, x, shape)) }),
+                svg('path', { d: build(x => evalCrossfadeOut(curveKey, x, shape)), class: 'curve-alt' })
+            );
+        } else if (mode === 'fade_out') {
+            graphic.append(svg('path', { d: build(x => evalCurve(curveKey, 1 - x, shape)) }));
+        } else {
+            graphic.append(svg('path', { d: build(x => evalCurve(curveKey, x, shape)) }));
+        }
+        return graphic;
+    }
+
+    function crossfadeBadgeIcon() {
+        const graphic = svg('svg', { viewBox: '0 0 16 12', 'aria-hidden': 'true' });
+        graphic.append(
+            svg('path', { d: 'M1.5 10 C6 10 10 2 14.5 2', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.6', 'stroke-linecap': 'round' }),
+            svg('path', { d: 'M1.5 2 C6 2 10 10 14.5 10', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.4', 'stroke-linecap': 'round', opacity: '0.6' })
+        );
+        return graphic;
     }
 
     function panLine(points) {
@@ -823,15 +884,144 @@
         }));
     }
 
-    function fadeMenu(event, anchor, clip, field) {
-        const key = `${field}_curve`;
-        showClipMenu(event, anchor, field === 'fade_in' ? '淡入曲线' : '淡出曲线', [
-            { items: curveOptions(clip[key] || 'linear', value => {
-                clip[key] = value;
-                clip[field] ||= Math.min(0.15, clip.duration / 3);
-            }) },
-            { items: [{ label: '清除淡化', disabled: !clip[field], run: () => editClip(() => { clip[field] = 0; }) }] }
-        ]);
+    function positionClipMenu(menu, event, anchor) {
+        const bounds = anchor.getBoundingClientRect();
+        const x = event?.clientX || bounds.left;
+        const y = event?.clientY || bounds.bottom + 4;
+        menu.style.left = `${Math.max(8, Math.min(x, innerWidth - menu.offsetWidth - 8))}px`;
+        menu.style.top = `${Math.max(8, Math.min(y, innerHeight - menu.offsetHeight - 8))}px`;
+    }
+
+    function showCurvePopover(event, anchor, config) {
+        if (event) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+        const menu = $('clipMenu');
+        menu.setAttribute('aria-label', t(config.title));
+        const root = el('div', null, 'curve-popover');
+        const head = el('div', null, 'curve-popover-head');
+        const sub = el('span', '', 'curve-popover-sub');
+        head.append(el('span', t(config.title)), sub);
+        const grid = el('div', null, 'curve-grid');
+        grid.setAttribute('role', 'radiogroup');
+        const cards = new Map();
+        for (const [key, [label]] of Object.entries(curves)) {
+            const card = button(null, () => {
+                config.onSelectCurve(key);
+                syncPopover();
+            }, 'curve-card');
+            card.setAttribute('role', 'menuitemradio');
+            card.title = t(label);
+            card.append(curveMiniPreview(key, config.mode, 0), el('span', t(label)));
+            cards.set(key, card);
+            grid.append(card);
+        }
+        const sliderRow = el('div', null, 'curve-slider-row');
+        const sliderHead = el('div', null, 'curve-slider-head');
+        const valText = el('span', '0%', 'curve-slider-val');
+        const resetBtn = button(t('重置'), () => {
+            config.onChangeShape(0);
+            syncPopover();
+        }, 'curve-slider-reset');
+        sliderHead.append(el('span', t('曲线弧度')), valText, resetBtn);
+        const slider = el('input');
+        Object.assign(slider, { type: 'range', min: '-100', max: '100', step: '2' });
+        slider.setAttribute('aria-label', t('曲线弧度'));
+        slider.oninput = () => {
+            const raw = Number(slider.value) / 100;
+            const snapped = Math.abs(raw) < 0.04 ? 0 : limit(raw, -1, 1);
+            config.onChangeShape(snapped);
+            syncPopover();
+        };
+        sliderRow.append(sliderHead, slider);
+        const actionsRow = el('div', null, 'curve-popover-actions');
+        const actionButtons = (config.actions || []).map(item => {
+            const btn = button(t(item.label), () => {
+                item.run();
+                if (item.close !== false) closeClipMenu();
+                else syncPopover();
+            }, `ghost-btn${item.danger ? ' clip-menu-danger' : ''}`);
+            return { item, btn };
+        });
+        for (const { btn } of actionButtons) actionsRow.append(btn);
+        const syncPopover = () => {
+            const stateInfo = config.getState();
+            sub.textContent = stateInfo.subtitle || '';
+            const shape = Number(stateInfo.shape) || 0;
+            const disabled = Boolean(stateInfo.disabled);
+            slider.disabled = disabled;
+            slider.value = String(Math.round(shape * 100));
+            valText.textContent = formatShape(shape);
+            resetBtn.disabled = disabled || Math.abs(shape) < 0.01;
+            for (const [key, card] of cards) {
+                const active = !disabled && stateInfo.curve === key;
+                card.setAttribute('aria-checked', String(active));
+                const oldSvg = card.querySelector('svg');
+                if (oldSvg) oldSvg.replaceWith(curveMiniPreview(key, config.mode, active ? shape : 0));
+            }
+            for (const { item, btn } of actionButtons) {
+                btn.disabled = Boolean(item.isDisabled?.(stateInfo));
+                if (item.isActive) btn.classList.toggle('on', Boolean(item.isActive(stateInfo)));
+                if (item.getLabel) btn.textContent = t(item.getLabel(stateInfo));
+            }
+        };
+        root.append(head, grid, sliderRow);
+        if (actionButtons.length) root.append(actionsRow);
+        menu.replaceChildren(root);
+        menu.hidden = false;
+        syncPopover();
+        positionClipMenu(menu, event, anchor);
+        const selectedCard = cards.get(config.getState().curve) || cards.get('linear');
+        selectedCard?.focus({ preventScroll: true });
+        menu.onkeydown = key => {
+            if (key.key === 'Escape') {
+                key.preventDefault();
+                closeClipMenu();
+                anchor.focus({ preventScroll: true });
+            }
+        };
+    }
+
+    function fadeMenu(event, anchor, clip, field, refreshLive) {
+        if (busy) return;
+        const curveKey = `${field}_curve`;
+        const shapeKey = `${field}_shape`;
+        const updateLive = () => {
+            pause();
+            dirtyState(true);
+            if (refreshLive) refreshLive();
+            else render();
+        };
+        showCurvePopover(event, anchor, {
+            title: field === 'fade_in' ? '淡入曲线' : '淡出曲线',
+            mode: field,
+            getState: () => ({
+                curve: clip[curveKey] || 'linear',
+                shape: clip[shapeKey] || 0,
+                disabled: false,
+                subtitle: `${number(clip[field] || 0, { maximumFractionDigits: 2 })}s`
+            }),
+            onSelectCurve: value => {
+                clip[curveKey] = value;
+                if (!(clip[field] > 0)) clip[field] = Math.min(0.2, clip.duration / 3);
+                updateLive();
+            },
+            onChangeShape: shape => {
+                clip[shapeKey] = shape;
+                if (!(clip[field] > 0)) clip[field] = Math.min(0.2, clip.duration / 3);
+                updateLive();
+            },
+            actions: [{
+                label: '清除淡化',
+                isDisabled: () => !(clip[field] > 0),
+                run: () => {
+                    clip[field] = 0;
+                    clip[shapeKey] = 0;
+                    updateLive();
+                }
+            }]
+        });
     }
 
     function clipMenu(event, node, clip, track) {
@@ -857,7 +1047,7 @@
             }) },
             { items: [
                 { label: '清除淡化', disabled: !(clip.fade_in || clip.fade_out),
-                    run: () => editClip(() => { clip.fade_in = clip.fade_out = 0; }) },
+                    run: () => editClip(() => { clip.fade_in = clip.fade_out = clip.fade_in_shape = clip.fade_out_shape = 0; }) },
                 { label: '移除剪辑', danger: true, run: removeClip }
             ] }
         ]);
@@ -1039,19 +1229,73 @@
         }
         const startHandle = el('span', null, 'clip-trim left');
         const endHandle = el('span', null, 'clip-trim right');
-        const incoming = curveLine(curves[clip.fade_in_curve || 'linear'][1]);
-        const outgoing = curveLine(x => curves[clip.fade_out_curve || 'linear'][1](1 - x));
-        const fadeIn = curveGraphic('clip-fade in', [incoming + ' L100 0 L0 0 Z', incoming]);
-        const fadeOut = curveGraphic('clip-fade out', [outgoing + ' L100 0 L0 0 Z', outgoing]);
+        const fadeIn = curveGraphic('clip-fade in', ['M0 40 L100 0 L100 0 L0 0 Z', 'M0 40 L100 0']);
+        const fadeOut = curveGraphic('clip-fade out', ['M0 0 L100 40 L100 0 L0 0 Z', 'M0 0 L100 40']);
         const fadeInHandle = button('', () => {}, 'clip-fade-handle in');
         const fadeOutHandle = button('', () => {}, 'clip-fade-handle out');
-        for (const [handle, field, label] of [
-            [fadeInHandle, 'fade_in', '淡入曲线'], [fadeOutHandle, 'fade_out', '淡出曲线']
+        const fadeInBend = button('', () => {}, 'clip-fade-bend in');
+        const fadeOutBend = button('', () => {}, 'clip-fade-bend out');
+        const readout = el('span', '', 'clip-drag-readout hidden');
+        if (clip.pan?.length || panClip === clip.id) node.append(clipPanEditor(clip, node));
+        node.append(startHandle, endHandle, fadeIn, fadeOut, fadeInHandle, fadeOutHandle, fadeInBend, fadeOutBend, readout);
+        const setFades = () => {
+            const inCurve = clip.fade_in_curve || 'linear';
+            const outCurve = clip.fade_out_curve || 'linear';
+            const inShape = Number(clip.fade_in_shape) || 0;
+            const outShape = Number(clip.fade_out_shape) || 0;
+            const incomingPath = curveLine(x => evalCurve(inCurve, x, inShape));
+            const outgoingPath = curveLine(x => evalCurve(outCurve, 1 - x, outShape));
+            fadeIn.firstChild.setAttribute('d', `${incomingPath} L100 0 L0 0 Z`);
+            fadeIn.lastChild.setAttribute('d', incomingPath);
+            fadeOut.firstChild.setAttribute('d', `${outgoingPath} L100 0 L0 0 Z`);
+            fadeOut.lastChild.setAttribute('d', outgoingPath);
+
+            const incoming = clip.fade_in / clip.duration * 100;
+            const outgoing = clip.fade_out / clip.duration * 100;
+            fadeIn.style.width = `${incoming}%`;
+            fadeOut.style.width = `${outgoing}%`;
+            fadeInHandle.style.setProperty('--fade-edge', `${incoming}%`);
+            node.classList.toggle('overlap-handles', incoming + outgoing >= 93);
+            fadeOutHandle.style.setProperty('--fade-edge', `${outgoing}%`);
+            const inLabel = t(curves[inCurve]?.[0] || '线性');
+            const outLabel = t(curves[outCurve]?.[0] || '线性');
+            fadeInHandle.title = `${t('淡入')} ${number(clip.fade_in, { maximumFractionDigits: 2 })}s · ${inLabel} (${formatShape(inShape)})`;
+            fadeOutHandle.title = `${t('淡出')} ${number(clip.fade_out, { maximumFractionDigits: 2 })}s · ${outLabel} (${formatShape(outShape)})`;
+
+            const inMidY = evalCurve(inCurve, 0.5, inShape);
+            const outMidY = evalCurve(outCurve, 0.5, outShape);
+            fadeInBend.classList.toggle('visible', clip.fade_in > 0.005);
+            fadeInBend.style.left = `${incoming * 0.5}%`;
+            fadeInBend.style.top = `calc(21px + (100% - 21px) * ${limit(1 - inMidY, 0.14, 0.86).toFixed(4)})`;
+            fadeInBend.title = `${t('拖动调整淡入弧度')} · ${inLabel} (${formatShape(inShape)})`;
+
+            fadeOutBend.classList.toggle('visible', clip.fade_out > 0.005);
+            fadeOutBend.style.left = `${100 - outgoing * 0.5}%`;
+            fadeOutBend.style.top = `calc(21px + (100% - 21px) * ${limit(1 - outMidY, 0.14, 0.86).toFixed(4)})`;
+            fadeOutBend.title = `${t('拖动调整淡出弧度')} · ${outLabel} (${formatShape(outShape)})`;
+        };
+        for (const [handle, bend, field, label] of [
+            [fadeInHandle, fadeInBend, 'fade_in', '淡入曲线'],
+            [fadeOutHandle, fadeOutBend, 'fade_out', '淡出曲线']
         ]) {
+            const shapeKey = `${field}_shape`;
             handle.setAttribute('aria-label', t(label));
-            handle.oncontextmenu = event => fadeMenu(event, handle, clip, field);
+            handle.oncontextmenu = event => fadeMenu(event, handle, clip, field, setFades);
+            handle.ondblclick = event => {
+                event.stopPropagation();
+                if (busy) return;
+                closeClipMenu();
+                pause();
+                clip[field] = clip[field] > 0.005 ? 0 : Math.min(0.25, clip.duration / 4);
+                if (!clip[field]) clip[shapeKey] = 0;
+                setFades();
+                dirtyState(true);
+            };
             handle.onkeydown = event => {
-                if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) fadeMenu(event, handle, clip, field);
+                if (event.key === 'Enter' || event.key === ' ' || event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+                    fadeMenu(event, handle, clip, field, setFades);
+                    return;
+                }
                 if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
                 event.preventDefault();
                 const step = (event.key === 'ArrowRight' ? 1 : -1) * (field === 'fade_in' ? 1 : -1);
@@ -1060,25 +1304,41 @@
                 setFades();
                 dirtyState(true);
             };
+            bend.setAttribute('aria-label', t(field === 'fade_in' ? '调整淡入弧度' : '调整淡出弧度'));
+            bend.oncontextmenu = event => fadeMenu(event, bend, clip, field, setFades);
+            bend.ondblclick = event => {
+                event.stopPropagation();
+                if (busy) return;
+                closeClipMenu();
+                pause();
+                clip[shapeKey] = 0;
+                setFades();
+                dirtyState(true);
+            };
+            bend.onkeydown = event => {
+                if (event.key === 'Enter' || event.key === ' ' || event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+                    fadeMenu(event, bend, clip, field, setFades);
+                    return;
+                }
+                if (event.key === '0' || event.key === 'Backspace' || event.key === 'Delete') {
+                    event.preventDefault();
+                    pause();
+                    clip[shapeKey] = 0;
+                    setFades();
+                    dirtyState(true);
+                    return;
+                }
+                if (!['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+                event.preventDefault();
+                const step = (event.key === 'ArrowUp' ? 1 : -1) * (event.shiftKey ? 0.05 : 0.1);
+                pause();
+                clip[shapeKey] = limit(Math.round(((Number(clip[shapeKey]) || 0) + step) * 100) / 100, -1, 1);
+                setFades();
+                dirtyState(true);
+            };
         }
         startHandle.title = t('裁剪起点');
         endHandle.title = t('裁剪终点');
-        fadeInHandle.title = t('淡入 (秒)');
-        fadeOutHandle.title = t('淡出 (秒)');
-        const readout = el('span', '', 'clip-drag-readout hidden');
-        if (clip.pan?.length || panClip === clip.id) node.append(clipPanEditor(clip, node));
-        node.append(startHandle, endHandle, fadeIn, fadeOut, fadeInHandle, fadeOutHandle, readout);
-        const setFades = () => {
-            const incoming = clip.fade_in / clip.duration * 100;
-            const outgoing = clip.fade_out / clip.duration * 100;
-            fadeIn.style.width = `${incoming}%`;
-            fadeOut.style.width = `${outgoing}%`;
-            fadeInHandle.style.setProperty('--fade-edge', `${incoming}%`);
-            node.classList.toggle('overlap-handles', incoming + outgoing >= 93);
-            fadeOutHandle.style.setProperty('--fade-edge', `${outgoing}%`);
-            fadeInHandle.title = `${t('淡入 (秒)')} · ${number(clip.fade_in, { maximumFractionDigits: 3 })}`;
-            fadeOutHandle.title = `${t('淡出 (秒)')} · ${number(clip.fade_out, { maximumFractionDigits: 3 })}`;
-        };
         setFades();
         let gesture;
         let hoveredLane;
@@ -1086,7 +1346,9 @@
             if (event.button !== 0 || busy || event.target.closest('input,.clip-remove,.clip-pan-layer.editing')) return;
             event.preventDefault();
             event.stopPropagation();
-            const kind = event.target.closest('.clip-fade-handle.in') ? 'fade_in'
+            const kind = event.target.closest('.clip-fade-bend.in') ? 'bend_in'
+                : event.target.closest('.clip-fade-bend.out') ? 'bend_out'
+                : event.target.closest('.clip-fade-handle.in') ? 'fade_in'
                 : event.target.closest('.clip-fade-handle.out') ? 'fade_out'
                 : event.target.closest('.clip-trim.left') ? 'trim_start'
                 : event.target.closest('.clip-trim.right') ? 'trim_end'
@@ -1094,17 +1356,36 @@
             selectedTrack = track.id;
             selectedClip = clip.id;
             renderControls();
-            gesture = { id: event.pointerId, x: event.clientX, kind, start: clip.start,
+            const fadeRect = (kind === 'bend_out' ? fadeOut : fadeIn).getBoundingClientRect();
+            gesture = { id: event.pointerId, x: event.clientX, y: event.clientY, kind, start: clip.start,
                 offset: clip.offset, duration: clip.duration, fade_in: clip.fade_in, fade_out: clip.fade_out,
-                left: lane.getBoundingClientRect().left };
+                fade_in_shape: Number(clip.fade_in_shape) || 0, fade_out_shape: Number(clip.fade_out_shape) || 0,
+                left: lane.getBoundingClientRect().left, fadeTop: fadeRect.top, fadeHeight: Math.max(fadeRect.height, 20) };
             editingClip = true;
+            if (kind === 'fade_in') { fadeInHandle.classList.add('dragging'); fadeIn.classList.add('active'); }
+            if (kind === 'fade_out') { fadeOutHandle.classList.add('dragging'); fadeOut.classList.add('active'); }
+            if (kind === 'bend_in') { fadeInBend.classList.add('dragging'); fadeIn.classList.add('active'); }
+            if (kind === 'bend_out') { fadeOutBend.classList.add('dragging'); fadeOut.classList.add('active'); }
             node.setPointerCapture(event.pointerId);
         };
         node.onpointermove = event => {
             if (!gesture || event.pointerId !== gesture.id) return;
             const pixels = event.clientX - gesture.x;
-            if (Math.abs(pixels) < 2 && !gesture.moved) return;
-            if (!gesture.moved) { gesture.moved = true; pause(); }
+            const pixelsY = event.clientY - gesture.y;
+            const isBend = gesture.kind === 'bend_in' || gesture.kind === 'bend_out';
+            if ((isBend ? Math.abs(pixelsY) : Math.abs(pixels)) < 3 && !gesture.moved) return;
+            if (!gesture.moved) { gesture.moved = true; pause(); closeClipMenu(); }
+            if (isBend) {
+                const isIn = gesture.kind === 'bend_in';
+                const curveKey = isIn ? (clip.fade_in_curve || 'linear') : (clip.fade_out_curve || 'linear');
+                const shapeKey = isIn ? 'fade_in_shape' : 'fade_out_shape';
+                const midY = 1 - limit((event.clientY - gesture.fadeTop) / gesture.fadeHeight, 0.03, 0.97);
+                clip[shapeKey] = shapeFromMidY(curveKey, midY);
+                readout.textContent = `${t(isIn ? '淡入弧度' : '淡出弧度')} ${formatShape(clip[shapeKey])}`;
+                readout.classList.remove('hidden');
+                setFades();
+                return;
+            }
             const delta = (pixels + gesture.left - lane.getBoundingClientRect().left) / Math.max(lane.clientWidth, 1) * length;
             if (gesture.kind === 'trim_start') {
                 const adjusted = limit(startAt(gesture.start + delta) - gesture.start,
@@ -1144,12 +1425,21 @@
             if (gesture.kind === 'trim_start' || gesture.kind === 'trim_end') paint();
             drawCrossfades(lane, track, length);
         };
-        const finish = cancelled => {
+        const finish = (cancelled, event) => {
             if (!gesture) return;
             const kind = gesture.kind;
             const moved = gesture.moved;
+            fadeInHandle.classList.remove('dragging');
+            fadeOutHandle.classList.remove('dragging');
+            fadeInBend.classList.remove('dragging');
+            fadeOutBend.classList.remove('dragging');
+            fadeIn.classList.remove('active');
+            fadeOut.classList.remove('active');
             if (cancelled) {
-                for (const key of ['start', 'offset', 'duration', 'fade_in', 'fade_out']) clip[key] = gesture[key];
+                for (const key of ['start', 'offset', 'duration', 'fade_in', 'fade_out', 'fade_in_shape', 'fade_out_shape']) {
+                    clip[key] = gesture[key];
+                }
+                setFades();
             } else if (moved) {
                 const destination = tracks.find(item => item.id === hoveredLane?.dataset.trackId);
                 if (destination && destination !== track) {
@@ -1164,14 +1454,18 @@
             gesture = null;
             editingClip = false;
             if (!cancelled && !moved) {
-                if (kind === 'fade_in') fadeInHandle.focus({ preventScroll: true });
-                else if (kind === 'fade_out') fadeOutHandle.focus({ preventScroll: true });
+                if (kind === 'fade_in') fadeMenu(event, fadeInHandle, clip, 'fade_in', setFades);
+                else if (kind === 'fade_out') fadeMenu(event, fadeOutHandle, clip, 'fade_out', setFades);
+                else if (kind === 'bend_in') fadeMenu(event, fadeInBend, clip, 'fade_in', setFades);
+                else if (kind === 'bend_out') fadeMenu(event, fadeOutBend, clip, 'fade_out', setFades);
                 return;
             }
+            if (kind === 'bend_in' || kind === 'bend_out') return;
             render();
         };
-        node.onpointerup = event => { if (gesture?.id === event.pointerId) finish(false); };
-        node.onpointercancel = node.onlostpointercapture = event => { if (gesture?.id === event.pointerId) finish(true); };
+        node.onpointerup = event => { if (gesture?.id === event.pointerId) finish(false, event); };
+        node.onpointercancel = event => { if (gesture?.id === event.pointerId) finish(true, event); };
+        node.onlostpointercapture = event => { if (gesture?.id === event.pointerId) finish(false, event); };
         return node;
     }
 
@@ -1194,36 +1488,185 @@
     function drawCrossfades(lane, track, length) {
         lane.querySelectorAll('.clip-crossfade').forEach(marker => marker.remove());
         if (!autoCrossfade) return;
+        track.crossfadeShapes ||= new Map();
         for (const { left, right, end } of trackOverlaps(track)) {
             const key = overlapKey(left, right);
-            const override = track.crossfades.get(key);
-            const curve = override || crossfadeCurve;
-            const region = el('div', null, `clip-crossfade${curve === 'off' ? ' off' : ''}`);
+            const region = el('div', null, 'clip-crossfade');
             region.style.left = `${right.start / length * 100}%`;
             region.style.width = `${(end - right.start) / length * 100}%`;
-            if (curve !== 'off') {
-                const shape = curves[curve][1];
-                const outgoing = curve === 'equal_power' ? x => shape(1 - x) : x => 1 - shape(x);
-                region.append(curveGraphic('crossfade-paths', [curveLine(shape), curveLine(outgoing)]));
-            }
-            const open = event => {
-                if (busy) return;
-                showClipMenu(event, handle, '交叉淡化曲线', [
-                    { items: [
-                        { label: '跟随默认曲线', checked: !override, run: () => editClip(() => track.crossfades.delete(key)) },
-                        ...curveOptions(override, value => track.crossfades.set(key, value)),
-                        { label: '关闭此处交叉淡化', checked: curve === 'off',
-                            run: () => editClip(() => track.crossfades.set(key, 'off')) }
-                    ] }
-                ]);
+            const paths = curveGraphic('crossfade-paths', ['M0 40 L100 0', 'M0 0 L100 40']);
+            const bend = button('', () => {}, 'crossfade-bend');
+            const readout = el('span', '', 'crossfade-readout hidden');
+            const handle = button('', () => {}, 'crossfade-menu-handle');
+            handle.append(crossfadeBadgeIcon());
+            const getCurve = () => track.crossfades.get(key) || crossfadeCurve;
+            const getShape = () => track.crossfadeShapes.has(key) ? track.crossfadeShapes.get(key) : crossfadeShape;
+            const syncRegion = () => {
+                const curve = getCurve();
+                const shape = getShape();
+                const isOff = curve === 'off';
+                region.classList.toggle('off', isOff);
+                paths.style.display = isOff ? 'none' : '';
+                bend.style.display = isOff ? 'none' : '';
+                const durLabel = `${number(end - right.start, { maximumFractionDigits: 2 })}s`;
+                if (!isOff) {
+                    paths.firstChild.setAttribute('d', curveLine(x => evalCurve(curve, x, shape)));
+                    paths.lastChild.setAttribute('d', curveLine(x => evalCrossfadeOut(curve, x, shape)));
+                    const midY = evalCurve(curve, 0.5, shape);
+                    bend.style.top = `${limit((1 - midY) * 100, 14, 86).toFixed(2)}%`;
+                    const curveName = t(curves[curve]?.[0] || '等功率');
+                    bend.title = `${t('拖动调整交叉淡化弧度')} · ${curveName} (${formatShape(shape)})`;
+                    handle.title = `${t('交叉淡化曲线')} · ${curveName} · ${durLabel}`;
+                } else {
+                    handle.title = `${t('交叉淡化已关闭')} · ${durLabel}`;
+                }
             };
-            const handle = button('×', () => {}, 'crossfade-menu-handle');
-            handle.title = t('交叉淡化曲线');
-            handle.setAttribute('aria-label', handle.title);
+            const open = (event, anchorEl = handle) => {
+                if (busy) return;
+                const commit = () => {
+                    pause();
+                    dirtyState(true);
+                    syncRegion();
+                };
+                showCurvePopover(event, anchorEl, {
+                    title: '交叉淡化曲线',
+                    mode: 'crossfade',
+                    getState: () => {
+                        const curve = getCurve();
+                        const shape = getShape();
+                        return {
+                            curve: curve === 'off' ? crossfadeCurve : curve,
+                            shape,
+                            disabled: curve === 'off',
+                            isOff: curve === 'off',
+                            isDefault: !track.crossfades.has(key) && !track.crossfadeShapes.has(key),
+                            subtitle: `${number(end - right.start, { maximumFractionDigits: 2 })}s`
+                        };
+                    },
+                    onSelectCurve: value => {
+                        track.crossfades.set(key, value);
+                        commit();
+                    },
+                    onChangeShape: shape => {
+                        if (getCurve() === 'off') track.crossfades.set(key, crossfadeCurve);
+                        track.crossfadeShapes.set(key, shape);
+                        commit();
+                    },
+                    actions: [
+                        {
+                            label: '跟随默认',
+                            close: false,
+                            isActive: st => st.isDefault,
+                            isDisabled: st => st.isDefault,
+                            run: () => {
+                                track.crossfades.delete(key);
+                                track.crossfadeShapes.delete(key);
+                                commit();
+                            }
+                        },
+                        {
+                            label: '关闭交叉淡化',
+                            getLabel: st => st.isOff ? '开启交叉淡化' : '关闭交叉淡化',
+                            close: false,
+                            isActive: st => st.isOff,
+                            run: () => {
+                                if (getCurve() === 'off') track.crossfades.delete(key);
+                                else track.crossfades.set(key, 'off');
+                                commit();
+                            }
+                        }
+                    ]
+                });
+            };
+            handle.setAttribute('aria-label', t('交叉淡化曲线'));
             handle.setAttribute('aria-haspopup', 'menu');
-            handle.onclick = open;
-            region.oncontextmenu = open;
-            region.append(handle);
+            handle.onclick = event => open(event, handle);
+            region.oncontextmenu = event => open(event, handle);
+
+            bend.setAttribute('aria-label', t('调整交叉淡化弧度'));
+            bend.oncontextmenu = event => open(event, bend);
+            bend.ondblclick = event => {
+                event.stopPropagation();
+                if (busy) return;
+                closeClipMenu();
+                pause();
+                track.crossfadeShapes.set(key, 0);
+                syncRegion();
+                dirtyState(true);
+            };
+            bend.onkeydown = event => {
+                if (event.key === 'Enter' || event.key === ' ' || event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+                    open(event, bend);
+                    return;
+                }
+                if (event.key === '0' || event.key === 'Backspace' || event.key === 'Delete') {
+                    event.preventDefault();
+                    pause();
+                    track.crossfadeShapes.set(key, 0);
+                    syncRegion();
+                    dirtyState(true);
+                    return;
+                }
+                if (!['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+                event.preventDefault();
+                const step = (event.key === 'ArrowUp' ? 1 : -1) * (event.shiftKey ? 0.05 : 0.1);
+                pause();
+                track.crossfadeShapes.set(key, limit(Math.round((getShape() + step) * 100) / 100, -1, 1));
+                syncRegion();
+                dirtyState(true);
+            };
+            let bendGesture = null;
+            bend.onpointerdown = event => {
+                if (event.button !== 0 || busy) return;
+                event.preventDefault();
+                event.stopPropagation();
+                const box = region.getBoundingClientRect();
+                bendGesture = {
+                    id: event.pointerId,
+                    y: event.clientY,
+                    prevShape: track.crossfadeShapes.has(key) ? track.crossfadeShapes.get(key) : null,
+                    top: box.top,
+                    height: Math.max(box.height, 20),
+                    moved: false
+                };
+                bend.classList.add('dragging');
+                region.classList.add('active');
+                bend.setPointerCapture(event.pointerId);
+            };
+            bend.onpointermove = event => {
+                if (!bendGesture || event.pointerId !== bendGesture.id) return;
+                if (Math.abs(event.clientY - bendGesture.y) < 3 && !bendGesture.moved) return;
+                if (!bendGesture.moved) { bendGesture.moved = true; pause(); closeClipMenu(); }
+                const curve = getCurve();
+                const midY = 1 - limit((event.clientY - bendGesture.top) / bendGesture.height, 0.03, 0.97);
+                const nextShape = shapeFromMidY(curve, midY);
+                track.crossfadeShapes.set(key, nextShape);
+                syncRegion();
+                readout.textContent = `${t(curves[curve]?.[0] || '等功率')} · ${formatShape(nextShape)}`;
+                readout.classList.remove('hidden');
+            };
+            const finishBend = (cancelled, event) => {
+                if (!bendGesture) return;
+                const moved = bendGesture.moved;
+                bend.classList.remove('dragging');
+                region.classList.remove('active');
+                readout.classList.add('hidden');
+                if (cancelled) {
+                    if (bendGesture.prevShape === null) track.crossfadeShapes.delete(key);
+                    else track.crossfadeShapes.set(key, bendGesture.prevShape);
+                    syncRegion();
+                } else if (moved) {
+                    dirtyState(true);
+                }
+                bendGesture = null;
+                if (!cancelled && !moved) open(event, bend);
+            };
+            bend.onpointerup = event => { if (bendGesture?.id === event.pointerId) finishBend(false, event); };
+            bend.onpointercancel = event => { if (bendGesture?.id === event.pointerId) finishBend(true, event); };
+            bend.onlostpointercapture = event => { if (bendGesture?.id === event.pointerId) finishBend(false, event); };
+
+            region.append(paths, handle, bend, readout);
+            syncRegion();
             lane.append(region);
         }
     }
@@ -1396,6 +1839,7 @@
                 if (tracks.length <= 1) {
                     track.clips = [];
                     track.crossfades.clear();
+                    track.crossfadeShapes?.clear();
                     selectedClip = panClip = null;
                     dirtyState(!newAssetDraft());
                 } else {
@@ -1793,9 +2237,15 @@
                 gain: track.gain, mute: track.mute, solo: track.solo, channels: track.channels,
                 auto_crossfade: autoCrossfade,
                 crossfade_curve: crossfadeCurve,
+                crossfade_shape: crossfadeShape,
                 crossfade_overrides: trackOverlaps(track).flatMap(({ left, right }) => {
                     const curve = track.crossfades.get(overlapKey(left, right));
                     return curve ? [[track.clips.indexOf(left), track.clips.indexOf(right), curve]] : [];
+                }),
+                crossfade_override_shapes: trackOverlaps(track).flatMap(({ left, right }) => {
+                    const shape = track.crossfadeShapes?.get(overlapKey(left, right));
+                    return Number.isFinite(shape) && Math.abs(shape) >= 1e-6
+                        ? [[track.clips.indexOf(left), track.clips.indexOf(right), shape]] : [];
                 }),
                 effects: fx.enabled(track.effects, live),
                 clips: track.clips.map(({ id, name, maxDuration, peaks, channelPeaks, ...clip }) => clip)

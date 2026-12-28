@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! SQLite connections for the snapshot reader and the native application.
+//! SQLite is public domain. See https://www.sqlite.org/copyright.html.
 
 use std::ffi::{CStr, CString, c_char, c_int, c_uchar, c_void};
 use std::ops::Deref;

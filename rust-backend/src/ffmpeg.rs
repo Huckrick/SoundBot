@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! FFmpeg 8 audio filters and decoding through the public library ABI.
+//! The release links dynamically to FFmpeg (LGPL-2.1-or-later).
+//! Build flags and corresponding source are recorded by scripts/prepare_native_media.sh.
 
 use std::ffi::{CStr, CString, c_char, c_int, c_uint, c_void};
 use std::fs;

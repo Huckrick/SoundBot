@@ -478,6 +478,7 @@ def check_shared_worker(executable, database, assets, source):
             expected = list(pages(db))
             expected_filtered = catalog.list_items(db, "default", favorite=True, tag="new", file_id=asset)
             sources = catalog.sources(db, "default")
+            assert sources and all(row["canonical_path"] == catalog.canonicalize_path(row["path"]) for row in sources)
             folders = catalog.folders(db, "default")
             children = catalog.folders(db, "default", str(assets))
             groups = catalog.asset_groups(db, "default", asset)

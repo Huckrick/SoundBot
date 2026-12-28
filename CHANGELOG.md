@@ -4,6 +4,19 @@ Release history for SoundBot. Download current Windows and macOS installers from
 
 ## [Unreleased] / 未发布
 
+## [2.1.1] - 2026-12-28
+
+### Added / 新增
+
+- Locate folders in the original tree, expand matching paths and move between matches with keyboard controls. / 在原目录树中定位文件夹，自动展开匹配路径，支持键盘切换结果。
+- Filter tags and UCS categories, move tags by drag and drop, and rename tag folders. / 支持筛选标签和 UCS 分类、拖动标签归类和重命名标签夹。
+- Adjust fade and crossfade curvature with draggable handles and preview presets. Use individual overlap settings or restore the default. / 支持直接拖动淡化与交叉淡化曲线、预览预设，并可单独调整重叠区域或恢复默认值。
+
+### Changed / 改进
+
+- Cache folder paths and file statistics, render long tag lists in batches and keep timeline curves consistent with Rust audio rendering. / 缓存目录路径与素材统计，分批显示长标签列表，时间线曲线与 Rust 音频渲染保持一致。
+- Add per-platform license inventories, VST 3 interface and binding credits, and the matching FFmpeg source link. / 补齐各平台依赖许可清单、VST 3 接口与绑定来源，以及本版 FFmpeg 对应源码链接。
+
 ## [2.1.0] - 2026-12-16
 
 ### Added / 新增
@@ -436,7 +449,8 @@ This historical prerelease is available as a source tag. The public release list
 - The Windows release gate starts the frozen backend with a clean `PATH` and no system FFmpeg, then requires the complete format matrix, exact waveforms, CLAP, Chroma, hybrid search, `win-unpacked`, and NSIS installer integrity checks to pass before publishing. / Windows 发布门禁会在干净 `PATH`、无系统 FFmpeg 下启动冻结后端，并要求全格式矩阵、精确波形、CLAP、Chroma、混合搜索、`win-unpacked` 与 NSIS 安装包完整性检查全部通过后才允许发布。
 - CI builds Windows x64 and macOS arm64 only on native runners and blocks release creation if any functional smoke test, model check, metadata check, package check, or installer check fails. / CI 仅在原生 runner 构建 Windows x64 与 macOS arm64，并在任一功能冒烟、模型、元数据、应用包或安装包检查失败时阻止创建 Release。
 
-[Unreleased]: https://github.com/Huckrick/SoundBot/compare/v2.1.0...HEAD
+[Unreleased]: https://github.com/Huckrick/SoundBot/compare/v2.1.1...HEAD
+[2.1.1]: https://github.com/Huckrick/SoundBot/compare/v2.1.0...v2.1.1
 [2.1.0]: https://github.com/Huckrick/SoundBot/compare/v2.0.2...v2.1.0
 [2.0.2]: https://github.com/Huckrick/SoundBot/compare/v2.0.1...v2.0.2
 [2.0.1]: https://github.com/Huckrick/SoundBot/compare/v2.0.0...v2.0.1

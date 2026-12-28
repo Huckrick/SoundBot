@@ -1,6 +1,6 @@
 {
   "name": "soundbot",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "description": "SoundBot - local-first sound effects library and middleware workspace",
   "main": "main.js",
   "scripts": {

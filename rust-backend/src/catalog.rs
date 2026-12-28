@@ -14,12 +14,26 @@ use crate::sqlite::{Connection, Parameter::*, PooledConnection, ReadPool};
 
 const CACHE_MAX_PROJECTS: usize = 16;
 
+#[derive(Clone)]
+struct FileFacets {
+    tag_counts: Vec<(String, i64)>,
+    ucs: Vec<Value>,
+    filename_categories: Vec<Value>,
+}
+
+struct FolderIndex {
+    root_keys: Vec<String>,
+    entries: Vec<(String, String, String, i64)>,
+}
+
 #[derive(Default)]
 struct CatalogCache {
     version: Option<(u64, i64)>,
     projects: Option<Value>,
     facets: HashMap<String, Value>,
+    file_facets: HashMap<String, Arc<FileFacets>>,
     root_folders: HashMap<String, Value>,
+    folder_index: HashMap<String, Arc<FolderIndex>>,
 }
 
 impl CatalogCache {
@@ -28,9 +42,25 @@ impl CatalogCache {
             self.version = Some(version);
             self.projects = None;
             self.facets.clear();
+            self.file_facets.clear();
             self.root_folders.clear();
+            self.folder_index.clear();
         }
         self.version == Some(version)
+    }
+
+    fn advance_tag_folders_only(
+        &mut self,
+        before: (u64, i64),
+        after: (u64, i64),
+        project: &str,
+    ) {
+        if self.version == Some(before) && after.0 == before.0 && after.1 == before.1 + 1 {
+            self.version = Some(after);
+            self.facets.remove(project);
+        } else {
+            self.sync_version(after);
+        }
     }
 }
 
@@ -172,6 +202,25 @@ impl Catalog {
         self.pool.get()
     }
 
+    pub(crate) fn data_version(&self) -> Option<(u64, i64)> {
+        self.pool.data_version().ok()
+    }
+
+    pub(crate) fn mark_tag_folders_changed(
+        &self,
+        before: Option<(u64, i64)>,
+        after: Option<(u64, i64)>,
+        project: &str,
+    ) {
+        if let (Some(before), Some(after)) = (before, after) {
+            let mut cache = self
+                .cache
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            cache.advance_tag_folders_only(before, after, project);
+        }
+    }
+
     pub fn projects(&self) -> Result<Value> {
         if let Ok(version) = self.pool.data_version() {
             let mut cache = self
@@ -293,17 +342,25 @@ impl Catalog {
         Ok(result)
     }
 
-    pub fn search_folders(&self, project: &str, query: &str) -> Result<Value> {
-        let needle = query.trim().to_lowercase();
-        if needle.is_empty() {
-            return self.folders(project, None);
+    fn load_folder_index(&self, project: &str) -> Result<Arc<FolderIndex>> {
+        if let Ok(version) = self.pool.data_version() {
+            let mut cache = self
+                .cache
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            cache.sync_version(version);
+            if let Some(cached) = cache.folder_index.get(project) {
+                return Ok(Arc::clone(cached));
+            }
         }
+        let version = self.pool.data_version().ok();
         let db = self.connect()?;
-        db.read_transaction(|| {
+        let index = db.read_transaction(|| {
             let registered = sources(&db, project)?;
-            let root_keys: Vec<String> = registered
+            let mut root_keys: Vec<String> = registered
                 .iter()
                 .map(|(key, _)| key.trim_end_matches('/').to_owned())
+                .filter(|key| !key.is_empty())
                 .collect();
             let leaf_counts: Vec<(String, i64)> = db.query_map(
                 "SELECT soundbot_parent(canonical_path) AS folder, count(*)
@@ -329,6 +386,9 @@ impl Catalog {
                     })
                     .map(String::len)
                     .max();
+                if root_limit.is_none() && !root_keys.iter().any(|root| root == normalized) {
+                    root_keys.push(normalized.to_owned());
+                }
                 let mut current = normalized;
                 loop {
                     *totals.entry(current.to_owned()).or_insert(0) += count;
@@ -354,38 +414,76 @@ impl Catalog {
                     totals.entry(normalized.to_owned()).or_insert(count);
                 }
             }
-            let match_path = needle.contains('/') || needle.contains('\\');
-            let path_needle = needle.replace('\\', "/");
-            let mut matches: Vec<(u8, i64, String)> = Vec::new();
-            for (path, count) in totals {
-                let leaf = path.rsplit('/').next().unwrap_or(&path);
-                let leaf_lower = leaf.to_lowercase();
-                let rank = if leaf_lower == needle {
-                    0
-                } else if leaf_lower.starts_with(&needle) {
-                    1
-                } else if leaf_lower.contains(&needle) {
-                    2
-                } else if match_path && path.to_lowercase().contains(&path_needle) {
-                    3
-                } else {
-                    continue;
-                };
-                matches.push((rank, count, path));
+            root_keys.sort_by_key(|root| std::cmp::Reverse(root.len()));
+            let entries = totals
+                .into_iter()
+                .map(|(path, count)| {
+                    let lower_path = path.to_lowercase();
+                    let lower_leaf = lower_path
+                        .rsplit('/')
+                        .next()
+                        .unwrap_or(&lower_path)
+                        .to_owned();
+                    (path, lower_path, lower_leaf, count)
+                })
+                .collect();
+            Ok(Arc::new(FolderIndex { root_keys, entries }))
+        })?;
+        if let Some(version) = version {
+            let mut cache = self
+                .cache
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            if cache.sync_version(version) {
+                if cache.folder_index.len() >= CACHE_MAX_PROJECTS {
+                    cache.folder_index.clear();
+                }
+                cache
+                    .folder_index
+                    .insert(project.to_owned(), Arc::clone(&index));
             }
-            matches.sort_by(|a, b| {
-                a.0.cmp(&b.0)
-                    .then_with(|| b.1.cmp(&a.1))
-                    .then_with(|| a.2.to_lowercase().cmp(&b.2.to_lowercase()))
-            });
-            matches.truncate(80);
-            Ok(Value::Array(
-                matches
-                    .into_iter()
-                    .map(|(_, count, path)| json!({"path": path, "count": count}))
-                    .collect(),
-            ))
-        })
+        }
+        Ok(index)
+    }
+
+    pub fn search_folders(&self, project: &str, query: &str) -> Result<Value> {
+        let needle = query.trim().to_lowercase();
+        if needle.is_empty() {
+            return self.folders(project, None);
+        }
+        let index = self.load_folder_index(project)?;
+        let match_path = needle.contains('/') || needle.contains('\\');
+        let path_needle = needle.replace('\\', "/");
+        let mut matches: Vec<(u8, i64, &str, &str)> = Vec::new();
+        for (path, lower_path, lower_leaf, count) in &index.entries {
+            let rank = if lower_leaf == &needle {
+                0
+            } else if lower_leaf.starts_with(&needle) {
+                1
+            } else if lower_leaf.contains(&needle) {
+                2
+            } else if match_path && lower_path.contains(&path_needle) {
+                3
+            } else {
+                continue;
+            };
+            matches.push((rank, *count, path.as_str(), lower_path.as_str()));
+        }
+        matches.sort_by(|a, b| {
+            a.0.cmp(&b.0)
+                .then_with(|| b.1.cmp(&a.1))
+                .then_with(|| a.3.cmp(b.3))
+        });
+        matches.truncate(60);
+        Ok(Value::Array(
+            matches
+                .into_iter()
+                .map(|(_, count, path, _)| {
+                    let ancestors = folder_ancestors(path, &index.root_keys);
+                    json!({"path": path, "count": count, "ancestors": ancestors})
+                })
+                .collect(),
+        ))
     }
 
     pub fn sources(&self, project: &str) -> Result<Value> {
@@ -405,6 +503,7 @@ impl Catalog {
     }
 
     pub fn facets(&self, project: &str) -> Result<Value> {
+        let mut cached_file_facets: Option<Arc<FileFacets>> = None;
         if let Ok(version) = self.pool.data_version() {
             let mut cache = self
                 .cache
@@ -414,41 +513,87 @@ impl Catalog {
             if let Some(cached) = cache.facets.get(project) {
                 return Ok(cached.clone());
             }
+            cached_file_facets = cache.file_facets.get(project).cloned();
         }
         let db = self.connect()?;
         let version = self.pool.data_version().ok();
-        let result = db.read_transaction(|| {
-            let tags = rows(db.query("WITH tags AS (
-                SELECT t.value AS name,count(*) AS count
-                FROM files f,json_each(f.tags) t WHERE f.project_id=? AND f.tags IS NOT NULL AND f.tags<>'[]' AND f.tags<>'' GROUP BY t.value
-            ), placed AS (
-                SELECT tags.name,tags.count,a.folder_id FROM tags
-                LEFT JOIN library_tag_folder_tags a ON a.project_id=? AND a.tag=tags.name
-            ), visible AS (
-                SELECT * FROM (SELECT * FROM placed WHERE folder_id IS NULL ORDER BY count DESC,name LIMIT 1000)
-                UNION ALL SELECT * FROM placed WHERE folder_id IS NOT NULL
-            ) SELECT json_object('name',name,'count',count,'folder_id',folder_id) FROM visible",
-                &[Text(project),Text(project)])?)?;
+        let (file_facets, result) = db.read_transaction(|| {
+            let file_facets = match cached_file_facets {
+                Some(existing) => existing,
+                None => {
+                    let tag_counts = db.query_map(
+                        "SELECT t.value AS name, count(*) AS count
+                         FROM files f, json_each(f.tags) t
+                         WHERE f.project_id=? AND f.tags IS NOT NULL AND f.tags<>'[]' AND f.tags<>''
+                         GROUP BY t.value",
+                        &[Text(project)],
+                        |row| Ok((row.text(0)?, row.integer(1).unwrap_or(0))),
+                    )?;
+                    let filename_categories = rows(db.query(
+                        "WITH categorized AS (
+                            SELECT soundbot_filename_category(filename) AS name FROM files WHERE project_id=?
+                        ) SELECT json_object('name',name,'count',count(*))
+                            FROM categorized WHERE name<>'' GROUP BY name ORDER BY name",
+                        &[Text(project)],
+                    )?)?;
+                    let ucs = rows(db.query(
+                        "SELECT json_object('name',ucs,'count',count(*))
+                        FROM files WHERE project_id=? AND ucs<>'' GROUP BY ucs ORDER BY ucs",
+                        &[Text(project)],
+                    )?)?;
+                    Arc::new(FileFacets {
+                        tag_counts,
+                        ucs,
+                        filename_categories,
+                    })
+                }
+            };
             let tag_folders = rows(db.query(
                 "SELECT json_object('id',id,'name',name)
                 FROM library_tag_folders WHERE project_id=? ORDER BY name_key",
                 &[Text(project)],
             )?)?;
-            let categories = rows(db.query("WITH categorized AS (
-                SELECT soundbot_filename_category(filename) AS name FROM files WHERE project_id=?
-            ) SELECT json_object('name',name,'count',count(*))
-                FROM categorized WHERE name<>'' GROUP BY name ORDER BY name", &[Text(project)])?)?;
-            let ucs = rows(db.query(
-                "SELECT json_object('name',ucs,'count',count(*))
-                FROM files WHERE project_id=? AND ucs<>'' GROUP BY ucs ORDER BY ucs",
+            let assignments: HashMap<String, String> = db
+                .query_map(
+                    "SELECT tag, folder_id FROM library_tag_folder_tags WHERE project_id=?",
+                    &[Text(project)],
+                    |row| Ok((row.text(0)?, row.text(1)?)),
+                )?
+                .into_iter()
+                .collect();
+            let groups = rows(db.query(
+                "SELECT json_object('id',id,'project_id',project_id,'name',name,
+                'description',description,'color',color,'sort_order',sort_order,'created_at',created_at,'updated_at',updated_at)
+                FROM user_folders WHERE project_id=? ORDER BY sort_order,created_at",
                 &[Text(project)],
             )?)?;
-            let groups = rows(db.query("SELECT json_object('id',id,'project_id',project_id,'name',name,
-                'description',description,'color',color,'sort_order',sort_order,'created_at',created_at,'updated_at',updated_at)
-                FROM user_folders WHERE project_id=? ORDER BY sort_order,created_at", &[Text(project)])?)?;
-            Ok(
-                json!({"tags":tags,"groups":groups,"tag_folders":tag_folders,"ucs":ucs,"filename_categories":categories}),
-            )
+
+            let mut unfiled: Vec<(&str, i64)> = Vec::new();
+            let mut filed: Vec<(&str, i64, &str)> = Vec::new();
+            for (name, count) in &file_facets.tag_counts {
+                if let Some(folder_id) = assignments.get(name) {
+                    filed.push((name.as_str(), *count, folder_id.as_str()));
+                } else {
+                    unfiled.push((name.as_str(), *count));
+                }
+            }
+            unfiled.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+            unfiled.truncate(1000);
+            let mut tags = Vec::with_capacity(unfiled.len() + filed.len());
+            for (name, count) in unfiled {
+                tags.push(json!({"name": name, "count": count, "folder_id": Value::Null}));
+            }
+            for (name, count, folder_id) in filed {
+                tags.push(json!({"name": name, "count": count, "folder_id": folder_id}));
+            }
+            let payload = json!({
+                "tags": tags,
+                "groups": groups,
+                "tag_folders": tag_folders,
+                "ucs": file_facets.ucs,
+                "filename_categories": file_facets.filename_categories
+            });
+            Ok((file_facets, payload))
         })?;
         if let Some(version) = version {
             let mut cache = self
@@ -459,6 +604,10 @@ impl Catalog {
                 if cache.facets.len() >= CACHE_MAX_PROJECTS {
                     cache.facets.clear();
                 }
+                if cache.file_facets.len() >= CACHE_MAX_PROJECTS {
+                    cache.file_facets.clear();
+                }
+                cache.file_facets.insert(project.to_owned(), file_facets);
                 cache.facets.insert(project.to_owned(), result.clone());
             }
         }
@@ -557,7 +706,7 @@ fn catalog_view(db: &Connection, project: &str, view: View) -> Result<Value> {
 fn sources(db: &Connection, project: &str) -> Result<Vec<(String, Value)>> {
     db.query_map(
         "SELECT s.canonical_path,
-            json_object('id',s.id,'path',s.path,'recursive',s.recursive,'count',count(f.file_id))
+            json_object('id',s.id,'path',s.path,'canonical_path',s.canonical_path,'recursive',s.recursive,'count',count(f.file_id))
          FROM library_sources s LEFT JOIN source_files f ON f.source_id=s.id
          WHERE s.project_id=? GROUP BY s.id ORDER BY s.path COLLATE NOCASE",
         &[Text(project)],
@@ -838,6 +987,35 @@ fn rows(raw: Vec<String>) -> Result<Vec<Value>> {
         .collect::<serde_json::Result<_>>()?)
 }
 
+fn folder_ancestors(path: &str, root_keys: &[String]) -> Vec<String> {
+    let normalized = path.trim_end_matches('/');
+    let root = root_keys
+        .iter()
+        .find(|root| {
+            normalized == root.as_str()
+                || normalized
+                    .strip_prefix(root.as_str())
+                    .is_some_and(|rest| rest.starts_with('/'))
+        })
+        .map(String::as_str);
+    let Some(root) = root else {
+        return vec![normalized.to_owned()];
+    };
+    let mut chain = vec![root.to_owned()];
+    if let Some(rest) = normalized
+        .strip_prefix(root)
+        .and_then(|value| value.strip_prefix('/'))
+    {
+        let mut cursor = root.to_owned();
+        for segment in rest.split('/').filter(|segment| !segment.is_empty()) {
+            cursor.push('/');
+            cursor.push_str(segment);
+            chain.push(cursor.clone());
+        }
+    }
+    chain
+}
+
 pub(crate) fn folder_bounds(path: &str) -> (String, String) {
     let canonical = canonical_folder_filter(path);
     let root = canonical.trim_end_matches('/');
@@ -896,7 +1074,7 @@ fn keyword_expression(input: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::folder_bounds;
+    use super::{folder_ancestors, folder_bounds};
 
     #[test]
     fn folder_bounds_normalizes_windows_drive_case_and_separators() {
@@ -908,6 +1086,27 @@ mod tests {
         assert_eq!(
             folder_bounds("/opt/demo/SFX/"),
             ("/opt/demo/SFX/".to_owned(), "/opt/demo/SFX0".to_owned())
+        );
+    }
+
+    #[test]
+    fn folder_ancestors_builds_chain_from_matching_source_root() {
+        let roots = vec!["/opt/demo/SFX".to_owned(), "d:/audio".to_owned()];
+        assert_eq!(
+            folder_ancestors("/opt/demo/SFX/Sci-Fi/Doors", &roots),
+            vec![
+                "/opt/demo/SFX".to_owned(),
+                "/opt/demo/SFX/Sci-Fi".to_owned(),
+                "/opt/demo/SFX/Sci-Fi/Doors".to_owned(),
+            ]
+        );
+        assert_eq!(
+            folder_ancestors("d:/audio/foley/metal", &roots),
+            vec![
+                "d:/audio".to_owned(),
+                "d:/audio/foley".to_owned(),
+                "d:/audio/foley/metal".to_owned(),
+            ]
         );
     }
 }

@@ -311,15 +311,56 @@ impl Native {
                 let Some(name) = payload["name"].as_str() else {
                     return Some(invalid_request());
                 };
-                return Some(match self.library.add_tag_folder(project, name) {
-                    Ok(Some(folder)) => reply_json(StatusCode::CREATED, folder),
+                let before = catalog.data_version();
+                let reply = match self.library.add_tag_folder(project, name) {
+                    Ok(Some(folder)) => {
+                        catalog.mark_tag_folders_changed(before, catalog.data_version(), project);
+                        reply_json(StatusCode::CREATED, folder)
+                    }
                     Ok(None) => error(
                         StatusCode::CONFLICT,
                         "tag_folder_name_exists",
                         "同名标签夹已存在",
                     ),
                     Err(error) => unexpected(error),
-                });
+                };
+                return Some(reply);
+            }
+            (
+                &Method::PATCH,
+                [
+                    "",
+                    "api",
+                    "v1",
+                    "projects",
+                    project,
+                    "catalog",
+                    "tag-folders",
+                    folder,
+                ],
+            ) => {
+                let Some(name) = payload["name"].as_str() else {
+                    return Some(invalid_request());
+                };
+                let before = catalog.data_version();
+                let reply = match self.library.rename_tag_folder(project, folder, name) {
+                    Ok(Some(Value::Null)) => error(
+                        StatusCode::NOT_FOUND,
+                        "tag_folder_not_found",
+                        "标签夹不存在",
+                    ),
+                    Ok(Some(updated)) => {
+                        catalog.mark_tag_folders_changed(before, catalog.data_version(), project);
+                        reply_json(StatusCode::OK, updated)
+                    }
+                    Ok(None) => error(
+                        StatusCode::CONFLICT,
+                        "tag_folder_name_exists",
+                        "同名标签夹已存在",
+                    ),
+                    Err(error) => unexpected(error),
+                };
+                return Some(reply);
             }
             (
                 &Method::DELETE,
@@ -334,7 +375,12 @@ impl Native {
                     folder,
                 ],
             ) => {
-                return Some(tag_change(self.library.detach_tag_folder(project, folder)));
+                let before = catalog.data_version();
+                let res = self.library.detach_tag_folder(project, folder);
+                if matches!(res, Ok(true)) {
+                    catalog.mark_tag_folders_changed(before, catalog.data_version(), project);
+                }
+                return Some(tag_change(res));
             }
             (
                 &Method::PUT,
@@ -358,7 +404,12 @@ impl Native {
                     },
                     _ => None,
                 };
-                return Some(tag_change(self.library.place_tag(project, tag, folder)));
+                let before = catalog.data_version();
+                let res = self.library.place_tag(project, tag, folder);
+                if matches!(res, Ok(true)) {
+                    catalog.mark_tag_folders_changed(before, catalog.data_version(), project);
+                }
+                return Some(tag_change(res));
             }
             (&Method::POST, ["", "api", "v1", "projects"]) => {
                 let Some(name) = payload["name"]
@@ -2578,6 +2629,200 @@ mod tests {
                     .unwrap()
                     .iter()
                     .all(|item| item["ok"] == true && item["cached"] == true)
+            );
+        });
+    }
+
+    #[test]
+    fn native_folder_search_ancestors_tag_folder_rename_and_curved_fades() {
+        let sandbox = Fixture::new();
+        let data = sandbox.0.join("data");
+        let library_root = sandbox.0.join("AudioLib");
+        let deep = library_root.join("SciFi").join("Doors");
+        fs::create_dir_all(&data).unwrap();
+        fs::create_dir_all(&deep).unwrap();
+        let a = deep.join("door_a.wav");
+        let b = deep.join("door_b.wav");
+        // Constant 0.5 amplitude DC-like pulse waves so curved fade amplitudes are cleanly measurable.
+        let write_const = |path: &Path| {
+            let mut wav = hound::WavWriter::create(
+                path,
+                hound::WavSpec {
+                    channels: 1,
+                    sample_rate: 48_000,
+                    bits_per_sample: 16,
+                    sample_format: hound::SampleFormat::Int,
+                },
+            )
+            .unwrap();
+            for _ in 0..4800 {
+                wav.write_sample(16_384_i16).unwrap();
+            }
+            wav.finalize().unwrap();
+        };
+        write_const(&a);
+        write_const(&b);
+
+        let library = Library::open(&data).unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let server = Server::new_native(library, "fixture".to_owned()).unwrap();
+            let job = parse(
+                server
+                    .dispatch(call(
+                        Method::POST,
+                        "/api/v1/projects/default/imports",
+                        json!({"folder_path": library_root, "recursive": true}),
+                    ))
+                    .await,
+            )
+            .await;
+            assert_eq!(
+                complete(&server, job["job_id"].as_str().unwrap()).await["state"],
+                "completed"
+            );
+
+            // Folder search returns cached matches with full root-to-target ancestor chain.
+            let found = parse(
+                server
+                    .dispatch(call(
+                        Method::GET,
+                        "/api/v1/projects/default/catalog/folders?q=doors",
+                        Value::Null,
+                    ))
+                    .await,
+            )
+            .await;
+            let matches = found.as_array().unwrap();
+            assert_eq!(matches.len(), 1);
+            let ancestors = matches[0]["ancestors"].as_array().unwrap();
+            assert_eq!(ancestors.len(), 3, "expected [AudioLib, SciFi, Doors]: {ancestors:?}");
+            assert!(ancestors[2].as_str().unwrap().ends_with("/Doors"));
+
+            // Tag folder create, rename, conflict, assignment, and fast facet cache refresh.
+            let cat = parse(
+                server
+                    .dispatch(call(Method::GET, "/api/v1/projects/default/catalog", Value::Null))
+                    .await,
+            )
+            .await;
+            let id_a = cat["files"][0]["id"].as_str().unwrap().to_owned();
+            parse(
+                server
+                    .dispatch(call(
+                        Method::POST,
+                        "/api/v1/projects/default/catalog/update",
+                        json!({"ids": [id_a], "action": "tags", "value": ["door"]}),
+                    ))
+                    .await,
+            )
+            .await;
+            let f1_reply = server
+                .dispatch(call(
+                    Method::POST,
+                    "/api/v1/projects/default/catalog/tag-folders",
+                    json!({"name": "Foley"}),
+                ))
+                .await;
+            assert_eq!(f1_reply.status(), StatusCode::CREATED);
+            let f1: Value = serde_json::from_slice(
+                &f1_reply.into_body().collect().await.unwrap().to_bytes(),
+            )
+            .unwrap();
+            let folder_id = f1["id"].as_str().unwrap();
+            let renamed = parse(
+                server
+                    .dispatch(call(
+                        Method::PATCH,
+                        &format!("/api/v1/projects/default/catalog/tag-folders/{folder_id}"),
+                        json!({"name": "SciFi Foley"}),
+                    ))
+                    .await,
+            )
+            .await;
+            assert_eq!(renamed["name"], "SciFi Foley");
+            let assign_reply = server
+                .dispatch(call(
+                    Method::PUT,
+                    "/api/v1/projects/default/catalog/tag-folder-assignment",
+                    json!({"tag": "door", "folder_id": folder_id}),
+                ))
+                .await;
+            assert_eq!(assign_reply.status(), StatusCode::NO_CONTENT);
+            let facets = parse(
+                server
+                    .dispatch(call(Method::GET, "/api/v1/projects/default/catalog/facets", Value::Null))
+                    .await,
+            )
+            .await;
+            assert_eq!(facets["tag_folders"][0]["name"], "SciFi Foley");
+            assert_eq!(facets["tags"][0]["folder_id"], folder_id);
+
+            let duplicate = server
+                .dispatch(call(
+                    Method::POST,
+                    "/api/v1/projects/default/catalog/tag-folders",
+                    json!({"name": "Ambience"}),
+                ))
+                .await;
+            assert_eq!(duplicate.status(), StatusCode::CREATED);
+            for (id, expected) in [
+                (folder_id, StatusCode::CONFLICT),
+                ("missing", StatusCode::NOT_FOUND),
+            ] {
+                let response = server
+                    .dispatch(call(
+                        Method::PATCH,
+                        &format!("/api/v1/projects/default/catalog/tag-folders/{id}"),
+                        json!({"name": "ambience"}),
+                    ))
+                    .await;
+                assert_eq!(response.status(), expected);
+            }
+
+            // Curved fade_in_shape renders cleanly and lifts midpoint gain above linear neutral.
+            let render_mid = |shape: f64| {
+                let server = &server;
+                let id_a = id_a.clone();
+                async move {
+                    let reply = server
+                        .dispatch(call(
+                            Method::POST,
+                            "/api/v1/preview",
+                            json!({
+                                "project_id": "default",
+                                "rate": 48000,
+                                "channels": 1,
+                                "tracks": [{
+                                    "clips": [{
+                                        "file_id": id_a,
+                                        "start": 0.0,
+                                        "offset": 0.0,
+                                        "duration": 0.1,
+                                        "gain": 0.0,
+                                        "fade_in": 0.1,
+                                        "fade_in_curve": "linear",
+                                        "fade_in_shape": shape
+                                    }]
+                                }]
+                            }),
+                        ))
+                        .await;
+                    assert_eq!(reply.status(), StatusCode::OK);
+                    let pcm = reply.into_body().collect().await.unwrap().to_bytes();
+                    let mid = 2400 * 4;
+                    f32::from_le_bytes(pcm[mid..mid + 4].try_into().unwrap())
+                }
+            };
+            let neutral = render_mid(0.0).await;
+            let convex = render_mid(0.75).await;
+            let concave = render_mid(-0.75).await;
+            assert!(
+                convex > neutral + 0.1 && neutral > concave + 0.1,
+                "expected convex ({convex}) > neutral ({neutral}) > concave ({concave})"
             );
         });
     }

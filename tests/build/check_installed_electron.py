@@ -1201,6 +1201,33 @@ def _check_macos_vst_worker(executable: Path, backend: Path, require_rust: bool)
         raise ValueError(f"VST3 worker did not reject empty startup: {standalone.returncode}")
 
 
+def _check_rust_licenses(resources: Path, windows: bool) -> None:
+    licenses = resources / "backend" / "soundbot-backend" / "licenses"
+    manifest = json.loads((licenses / "rust-worker.json").read_text(encoding="utf-8"))
+    expected_target = "x86_64-pc-windows-msvc" if windows else "aarch64-apple-darwin"
+    if manifest["target"] != expected_target:
+        raise ValueError("Rust license inventory targets the wrong platform")
+    expected = {"vst3", "com-scrape-types", "hound", "icu_normalizer", "tokio"}
+    expected.add("windows-sys" if windows else "objc2")
+    for package in manifest["packages"]:
+        name = package["name"]
+        expected.discard(name)
+        directory = licenses / "rust-worker" / f"{name}-{package['version']}"
+        notices = set(package["notices"])
+        if not package["license"] or not notices:
+            raise ValueError(f"Missing license for {name}")
+        if name == "vst3":
+            notices.update({"SOURCE.md", "LICENSE-Steinberg.txt", "LICENSE-MIT", "LICENSE-APACHE"})
+        if name == "com-scrape-types":
+            notices.update({"LICENSE-MIT", "LICENSE-APACHE"})
+        for filename in notices:
+            path = directory / filename
+            if not path.is_file() or path.stat().st_size == 0:
+                raise FileNotFoundError(f"Missing Rust license or attribution: {path}")
+    if expected:
+        raise ValueError(f"Rust license inventory is missing {sorted(expected)}")
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--executable", required=True, type=Path)
@@ -1223,6 +1250,11 @@ def main() -> int:
         ("RUST_AUDIO_NOTICES.txt", "native-media/FFmpeg-LGPL-2.1.txt", "native-media/FFmpeg-BUILD.txt")
         if args.require_rust else ("THIRD_PARTY_AUDIO_NOTICES.txt", "ffmpeg/COPYING.LGPLv3", "ffmpeg/COPYING.GPLv3")
     )
+    if args.require_rust:
+        _check_rust_licenses(resources, windows)
+        audio_notices += ("native-media/FFmpeg-LICENSE.md",)
+        if windows:
+            audio_notices += ("native-media/SQLite.txt", "native-media/winpthreads-COPYING.txt")
     for relative in (
         "SoundBot.txt", "SoundBot-CREDITS.md", "MiSans-License.pdf",
         "electron/LICENSE", "electron/LICENSES.chromium.html", *audio_notices,

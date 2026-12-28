@@ -20,20 +20,33 @@ Xiaomi led MiSans Global and produced it with Monotype and Hanyi. The embedded f
 
 | 组件 / Component | 用途 / Role | 来源 / Source |
 | --- | --- | --- |
-| Electron, Chromium, Node.js | 桌面窗口、界面渲染及运行环境 / Desktop windows, rendering and runtime | [Electron](https://github.com/electron/electron) · [Chromium](https://www.chromium.org/) · [Node.js](https://github.com/nodejs/node) |
-| Rust, Tokio, Hyper | 原生本机后端运行时、异步调度与 HTTP 服务 / Native local backend runtime, async runtime and HTTP service | [Rust](https://www.rust-lang.org/) · [Tokio](https://github.com/tokio-rs/tokio) · [Hyper](https://github.com/hyperium/hyper) |
-| SQLite (WAL & FTS5), ICU4X | 本地数据库、高速全文索引与 Unicode 规范化 / Local database, full-text indexing and Unicode normalization | [SQLite FTS5](https://www.sqlite.org/fts5.html) · [ICU4X](https://github.com/unicode-org/icu4x) |
-| hound, FFmpeg | 原生 PCM/WAV 读写、压缩格式解码、重采样与混音渲染 / Native PCM/WAV I/O, compressed decoding, resampling and mix rendering | [hound](https://github.com/ruuda/hound) · [FFmpeg](https://ffmpeg.org/legal.html) |
-| quick-xml, png | 音频元数据（BWF/iXML）解析与内嵌封面处理 / Audio metadata (BWF/iXML) parsing and embedded artwork handling | [quick-xml](https://github.com/tafia/quick-xml) · [image-rs/image-png](https://github.com/image-rs/image-png) |
+| Electron (MIT), Chromium, Node.js | 桌面窗口、界面渲染及运行环境 / Desktop windows, rendering and runtime | [Electron](https://github.com/electron/electron) · [Chromium](https://www.chromium.org/) · [Node.js](https://github.com/nodejs/node) |
+| Rust, Tokio (MIT), Hyper (MIT) | 原生本机后端运行时、异步调度与 HTTP 服务 / Native local backend runtime, async runtime and HTTP service | [Rust](https://www.rust-lang.org/) · [Tokio](https://github.com/tokio-rs/tokio) · [Hyper](https://github.com/hyperium/hyper) |
+| SQLite (public domain), ICU4X (Unicode-3.0) | 本地数据库、高速全文索引与 Unicode 规范化 / Local database, full-text indexing and Unicode normalization | [SQLite FTS5](https://www.sqlite.org/fts5.html) · [ICU4X](https://github.com/unicode-org/icu4x) |
+| hound (Apache-2.0), FFmpeg (LGPL-2.1-or-later) | 原生 PCM/WAV 读写、压缩格式解码、重采样与混音渲染 / Native PCM/WAV I/O, compressed decoding, resampling and mix rendering | [hound](https://github.com/ruuda/hound) · [FFmpeg](https://ffmpeg.org/legal.html) |
+| quick-xml (MIT), png (MIT OR Apache-2.0) | 音频元数据（BWF/iXML）解析与内嵌封面处理 / Audio metadata (BWF/iXML) parsing and embedded artwork handling | [quick-xml](https://github.com/tafia/quick-xml) · [image-rs/image-png](https://github.com/image-rs/image-png) |
 | vst3, objc2, windows-sys | 原生 VST3 效果器宿主及 macOS / Windows 插件窗口集成 / Native VST3 effect host and macOS / Windows plugin editor embedding | [vst3](https://github.com/coupler-rs/vst3-rs) · [objc2](https://github.com/madsmtm/objc2) · [windows-rs](https://github.com/microsoft/windows-rs) |
 | libebur128 | 实时响度表改编了 K 加权滤波系数计算 / K-weighting filter coefficient calculation adapted for live loudness metering | [Source](https://github.com/jiixyj/libebur128) · [MIT license, © 2011 Jan Kokemüller](https://github.com/jiixyj/libebur128/blob/master/COPYING) |
-| Universal Category System (UCS) | 音效分类字段参考 / Reference for sound effect category fields | [Official UCS reference](https://universalcategorysystem.com/) |
+| Universal Category System (UCS, public domain) | 音效分类字段参考 / Category fields by Tim Nielsen, Justin Drury, Kai Paquin and other UCS contributors | [Official UCS reference](https://universalcategorysystem.com/) |
 
-发行包在资源目录的 `licenses` 文件夹内提供本页、SoundBot 许可证、音频组件通知及 Electron、Chromium、FFmpeg 的许可文件。后端的上游许可随对应的依赖清单提供。FFmpeg 的许可取决于各平台打包的二进制及其构建选项。用户安装的 VST3 插件遵循各自许可。 [音频组件许可与对应源码](https://github.com/Huckrick/SoundBot/blob/main/tests/build/licenses/RUST_AUDIO_NOTICES.txt) · [Rust 后端依赖清单](https://github.com/Huckrick/SoundBot/blob/main/rust-backend/Cargo.toml)
+## VST 3
 
-The `licenses` folder in the installed resources contains this document, the SoundBot license, audio component notices, and license files for Electron, Chromium, and FFmpeg. Backend dependencies carry their upstream notices in the Rust crate manifest. FFmpeg terms depend on the packaged platform binaries and build options. User-installed VST3 plug-ins have their own licenses. [Audio notices and corresponding source](https://github.com/Huckrick/SoundBot/blob/main/tests/build/licenses/RUST_AUDIO_NOTICES.txt) · [Rust backend manifest](https://github.com/Huckrick/SoundBot/blob/main/rust-backend/Cargo.toml)
+VST 是 Steinberg Media Technologies GmbH 的商标。SoundBot 使用 Steinberg 的 VST 3.8.0 Build 66 接口（MIT）。独立宿主进程通过 Micah Johnston 的 `vst3 0.3.0` 和 `com-scrape-types 0.1.1` 调用这些接口。两个 Rust 包均可选 MIT 或 Apache-2.0。效果器由用户安装，按插件厂商条款授权。
 
-The v2.0.2 Rust installers dynamically load FFmpeg 8.1.4 under LGPL-2.1-or-later. The corresponding source archive is attached to the [v2.0.2 release](https://github.com/Huckrick/SoundBot/releases/tag/v2.0.2), and the build configuration and license are included in the installation.
+VST is a trademark of Steinberg Media Technologies GmbH. The isolated host uses Steinberg's VST 3.8.0 build 66 interfaces (MIT) through Micah Johnston's `vst3 0.3.0` and `com-scrape-types 0.1.1` (MIT OR Apache-2.0). Third-party plug-ins are installed separately and carry their own licenses. [Interface license](https://github.com/steinbergmedia/vst3_pluginterfaces/blob/v3.8.0_build_66/LICENSE.txt) · [Binding sources and revisions](https://github.com/Huckrick/SoundBot/blob/v2.1.1/rust-backend/vendor/vst3/SOURCE.md)
+
+## 随包许可与对应源码 / Installed notices and source
+
+SoundBot 2.1.1 动态加载未经修改的 FFmpeg 8.1.4（LGPL-2.1-or-later）。Windows 版本使用官方 SQLite 3.55.0 DLL，并附上构建使用的 MinGW-w64 winpthreads 许可。macOS 使用系统 SQLite。音频解码库、编译选项和许可与本版源码包对应。
+
+SoundBot 2.1.1 dynamically loads FFmpeg 8.1.4 built from unmodified sources under LGPL-2.1-or-later. Windows ships the official SQLite 3.55.0 DLL and the MinGW-w64 winpthreads notice. macOS uses system SQLite. [FFmpeg source archive](https://github.com/Huckrick/SoundBot/releases/download/v2.1.1/ffmpeg-8.1.4.tar.xz) · [Build instructions](https://github.com/Huckrick/SoundBot/blob/v2.1.1/scripts/prepare_native_media.sh) · [Audio notices](https://github.com/Huckrick/SoundBot/blob/v2.1.1/tests/build/licenses/RUST_AUDIO_NOTICES.txt)
+
+| 应用资源内的路径 / Path within application resources | 内容 / Contents |
+| --- | --- |
+| `licenses/` | SoundBot GPL-3.0-or-later, MiSans, Electron and Chromium notices, including bundled runtime components and libebur128 attribution |
+| `licenses/native-media/` | FFmpeg license and build flags, Windows SQLite and winpthreads notices |
+| `backend/soundbot-backend/licenses/rust-worker.json` | 各平台 Rust 依赖、版本、来源及许可证 / Platform-specific Rust dependency inventory with versions, source URLs and license expressions |
+| `backend/soundbot-backend/licenses/rust-worker/` | 每个依赖的许可原文与声明 / Per-crate license texts and notices including Steinberg, vst3-rs, objc2, windows-sys and Unicode data as applicable |
 
 ## 中间件 / Middleware
 

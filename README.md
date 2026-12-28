@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Huckrick/SoundBot/releases/latest"><img src="https://img.shields.io/badge/release-v2.1.0-18181b?style=flat-square&labelColor=09090b" alt="Release v2.1.0"></a>
+  <a href="https://github.com/Huckrick/SoundBot/releases/latest"><img src="https://img.shields.io/badge/release-v2.1.1-18181b?style=flat-square&labelColor=09090b" alt="Release v2.1.1"></a>
   <a href="https://github.com/Huckrick/SoundBot/actions/workflows/validate.yml"><img src="https://img.shields.io/github/actions/workflow/status/Huckrick/SoundBot/validate.yml?branch=main&style=flat-square&label=CI&labelColor=09090b" alt="CI status"></a>
   <a href="#architecture"><img src="https://img.shields.io/badge/backend-Rust%202024%20%C2%B7%20FFmpeg%208-27272a?style=flat-square&labelColor=09090b" alt="Rust 2024 and FFmpeg 8"></a>
   <a href="docs/automation.md"><img src="https://img.shields.io/badge/MCP-11%20Tools%20%C2%B7%20STDIO-27272a?style=flat-square&labelColor=09090b" alt="Universal MCP Server"></a>
@@ -28,7 +28,7 @@
   <a href="CHANGELOG.md">Changelog</a>
 </p>
 
-![SoundBot v2.1.0 Dark Liquid Obsidian Glass library with folder hierarchy, tags, waveforms, region selection, and details inspector](docs/images/rust-library.png)
+![SoundBot Dark Liquid Obsidian Glass library with folder hierarchy, tags, waveforms, region selection, and details inspector](docs/images/rust-library.png)
 
 ---
 
@@ -48,24 +48,23 @@ SoundBot brings instant offline sound search, true mono/stereo HiDPI waveform & 
 
 ### Download SoundBot
 
-The current source version is **v2.1.0 (stable)**.
+The current source version is **v2.1.1 (stable)**.
 
-| Platform | v2.1.0 Installer | Runtime Bundle |
+| Platform | v2.1.1 Installer | Runtime Bundle |
 | --- | --- | --- |
-| **Windows 10 / 11 (x64)** | [SoundBot-Setup-2.1.0.exe](https://github.com/Huckrick/SoundBot/releases/download/v2.1.0/SoundBot-Setup-2.1.0.exe) | Native Rust backend + FFmpeg 8.1.4 DLLs + official SQLite 3.55.0 DLL |
-| **macOS 14+ (Apple silicon)** | [SoundBot-2.1.0-arm64.dmg](https://github.com/Huckrick/SoundBot/releases/download/v2.1.0/SoundBot-2.1.0-arm64.dmg) | Native Rust backend + FFmpeg 8.1.4 dylibs (ad-hoc signed) |
-| **Verification & Sources** | [SHA256SUMS.txt](https://github.com/Huckrick/SoundBot/releases/download/v2.1.0/SHA256SUMS.txt) · [ffmpeg-8.1.4.tar.xz](https://github.com/Huckrick/SoundBot/releases/download/v2.1.0/ffmpeg-8.1.4.tar.xz) | Checksums & corresponding LGPL-2.1 FFmpeg source |
+| **Windows 10 / 11 (x64)** | [SoundBot-Setup-2.1.1.exe](https://github.com/Huckrick/SoundBot/releases/download/v2.1.1/SoundBot-Setup-2.1.1.exe) | Native Rust backend + FFmpeg 8.1.4 DLLs + official SQLite 3.55.0 DLL |
+| **macOS 14+ (Apple silicon)** | [SoundBot-2.1.1-arm64.dmg](https://github.com/Huckrick/SoundBot/releases/download/v2.1.1/SoundBot-2.1.1-arm64.dmg) | Native Rust backend + FFmpeg 8.1.4 dylibs (ad-hoc signed) |
+| **Verification & Sources** | [SHA256SUMS.txt](https://github.com/Huckrick/SoundBot/releases/download/v2.1.1/SHA256SUMS.txt) · [ffmpeg-8.1.4.tar.xz](https://github.com/Huckrick/SoundBot/releases/download/v2.1.1/ffmpeg-8.1.4.tar.xz) | Checksums & corresponding LGPL-2.1 FFmpeg source |
 
-> Close SoundBot before updating, then install over the previous stable release. Existing schema v9 libraries open in place, schema v0–v8 libraries back up (`VACUUM INTO`) and migrate automatically, and original audio files on disk are never moved or modified. The macOS app is ad-hoc signed and the Windows installer ships unsigned. [Release v2.1.0](https://github.com/Huckrick/SoundBot/releases/tag/v2.1.0)
+> Close SoundBot before updating, then install over the previous stable release. Existing schema v9 libraries open in place, schema v0–v8 libraries back up (`VACUUM INTO`) and migrate automatically, and original audio files on disk are never moved or modified. The macOS app is ad-hoc signed and the Windows installer ships unsigned. [Release v2.1.1](https://github.com/Huckrick/SoundBot/releases/tag/v2.1.1)
 
 ---
 
-### What's New in v2.1.0
+### What's New in v2.1.1
 
-- **Infinite Virtual Catalog & Rust Performance Overhaul**: Removed hard page limits with smooth infinite scrolling, proactive lookahead preloading, and delayed off-screen unloading; added a bounded SQLite read pool, covering-index cursor pagination, versioned facet/folder caches, parallel waveform batch decoding, SHA-256 deduplicated artwork caching, and native WAV fast-path probing & odd-chunk RIFF padding support.
-- **True Mono/Stereo HiDPI Waveforms, 6400% Zoom & Bulletproof Selection**: Replaced blocky zoomed bars with continuous vector envelopes and millisecond-fast zoomed bipolar `[min, max]` region streaming up to 6400%, moved `L`/`R`/`M` labels to a dedicated non-overlapping left gutter, added per-channel loudness/VU meters, fixed DAW clip zoom blur, and rebuilt drag-range selection with resilient `window` listeners.
-- **Universal 11-Tool MCP & API Hub**: Redesigned the right-hand AI panel into a unified MCP & API Hub with live green/gray presence, clean client names, folder scope locking, zero-click `show_in_soundbot` auto-staging, non-destructive `organize_library` tagging/grouping, and safe free export while keeping original files strictly read-only.
-- **Wwise Add Audio, Folder Name Search & OS Locale Detection**: Workbench defaults to **Wwise** with new WAAPI **Add Audio** import (`ak.wwise.core.audio.import`), instant workspace switching, full-depth left-rail folder name search replacing redundant "All Sounds" entries, and automatic OS language detection falling back to English (`en`).
+- **Find folders in place.** Search the folder tree to expand the path to a match. Use the arrows or F3 to move between matches and Enter to select a folder.
+- **Organize tags.** Filter tags and UCS categories, drag tags between folders, or rename a tag folder in its context menu. Long lists load in batches.
+- **Shape fades by ear.** Drag the curve handle on a fade or overlap, or open its menu to preview presets and adjust curvature. Each overlap can follow the track default or use its own settings. The Rust mixer uses the same curves for audition and delivery.
 
 ---
 
@@ -79,7 +78,7 @@ Switch effortlessly between the Library and the streamlined **Workbench**. Conne
 #### Universal MCP & API Hub
 Toggle MCP on from the right-hand **AI & MCP Hub** (or **Settings → Automation & MCP**), pick a folder scope, and copy ready-to-use STDIO configurations for **Claude Code / Desktop**, **Cursor**, **Codex**, **Antigravity**, or generic JSON/CLI clients. Connected agents light up the topbar green status pill and autonomously run `get_context`, `browse_library`, `search_sounds`, `inspect_sounds`, `get_audio_previews`, `organize_library`, `show_in_soundbot`, `render_mix`, and `export_audio` while original source audio stays strictly read-only. [Tool contract & setup](docs/automation.md)
 
-![SoundBot v2.1.0 Dark Liquid Obsidian Glass Universal MCP & API Hub showing live Claude connection, one-click JSON config, and stereo waveform](docs/images/rust-automation.png)
+![SoundBot Dark Liquid Obsidian Glass Universal MCP & API Hub showing live Claude connection, one-click JSON config, and stereo waveform](docs/images/rust-automation.png)
 
 #### Audition Mastering, Per-Channel Loudness & Dual Liquid Glass Themes
 Inspect integrated **LUFS**, **True Peak (dBTP)**, **LRA**, and per-channel L/R meters right beside your waveform, engage built-in **Normalize**, **Parametric EQ**, **Compressor**, **Limiter**, **Reverb**, or third-party **VST3** plug-ins, drag any selected region straight into your DAW, and switch cleanly between Dark Liquid Obsidian Glass and Light Liquid Porcelain Glass.
@@ -95,7 +94,7 @@ Inspect integrated **LUFS**, **True Peak (dBTP)**, **LRA**, and per-channel L/R 
 | **Desktop Shell** | **Electron 45** + HTML/CSS/JS renderer with a sandboxed context bridge for native dialogs, DAW drag-out, platform credentials, OS locale detection, and Chromium audio playback. |
 | **Native Service** | **Rust 2024**, **Tokio**, **Hyper HTTP/1**, and **Serde**, supervised by Electron over an authenticated `127.0.0.1` loopback IPC channel. |
 | **Catalog & Search** | **SQLite** WAL & FTS5 via bounded native read pool (bundled official SQLite 3.55.0 DLL on Windows), covering-index cursor pagination, full-depth folder name search, bounded waveform & SHA-256 artwork caches, and UCS workbook parser (**quick-xml** + **miniz_oxide**). |
-| **Audio & VST3** | Pinned **FFmpeg 8.1.4** dynamic libraries (LGPL-2.1-or-later), native WAV fast-path reader & bipolar region streamer, Rust multitrack mixing & DSP, **hound** WAV I/O, and isolated **`soundbot-vst-worker`** with vendored Steinberg VST3 ABI bindings. |
+| **Audio & VST3** | Pinned **FFmpeg 8.1.4** dynamic libraries (LGPL-2.1-or-later), native WAV fast-path reader & bipolar region streamer, Rust multitrack mixing & DSP, **hound** WAV I/O, and isolated **`soundbot-vst-worker`** using [vst3-rs](rust-backend/vendor/vst3/SOURCE.md) bindings for the Steinberg VST 3.8.0 interfaces. |
 | **Integrations** | Rust **11-tool STDIO MCP JSON-RPC 2.0**, **WebSocket/WAMP** for Wwise WAAPI (replace & `audio.import`), local HTTP for **AudioMesh AAPI v1**, folder adapters for FMOD/CRI, and system `curl` for optional API chat providers. |
 
 ---
@@ -119,6 +118,8 @@ npm run pack:rust -- --release --native-media native-media --out native-package
 
 SoundBot automatically follows your operating system language on first launch (falling back to **English** for unadapted languages) and includes English, 简体中文, 繁體中文, 日本語, Português (Brasil), and Español (**Settings → General → Language**). Maintained by [Huckrick](https://github.com/Huckrick) under [GPL-3.0-or-later](LICENSE). [Report an issue](https://github.com/Huckrick/SoundBot/issues/new/choose)
 
+VST is a trademark of Steinberg Media Technologies GmbH. SoundBot uses the MIT-licensed VST 3 interfaces through the Rust crates `vst3` and `com-scrape-types` (MIT OR Apache-2.0). Install third-party effects separately under their own licenses. [Third-party notices](docs/credits.md) · [VST 3 provenance](rust-backend/vendor/vst3/SOURCE.md)
+
 ---
 
 ## 简体中文
@@ -137,24 +138,23 @@ SoundBot 将极速本机无限流检索、真单/立体声高清波形与多轨�
 
 ### 下载与升级
 
-当前源码版本为 **v2.1.0（稳定版）**。
+当前源码版本为 **v2.1.1（稳定版）**。
 
-| 平台 | v2.1.0 安装包 | 运行时内容 |
+| 平台 | v2.1.1 安装包 | 运行时内容 |
 | --- | --- | --- |
-| **Windows 10 / 11（x64）** | [SoundBot-Setup-2.1.0.exe](https://github.com/Huckrick/SoundBot/releases/download/v2.1.0/SoundBot-Setup-2.1.0.exe) | 原生 Rust 后端 + FFmpeg 8.1.4 DLL + 官方 SQLite 3.55.0 DLL |
-| **macOS 14+（Apple Silicon）** | [SoundBot-2.1.0-arm64.dmg](https://github.com/Huckrick/SoundBot/releases/download/v2.1.0/SoundBot-2.1.0-arm64.dmg) | 原生 Rust 后端 + FFmpeg 8.1.4 dylib（ad-hoc 签名） |
-| **校验与对应源码** | [SHA256SUMS.txt](https://github.com/Huckrick/SoundBot/releases/download/v2.1.0/SHA256SUMS.txt) · [ffmpeg-8.1.4.tar.xz](https://github.com/Huckrick/SoundBot/releases/download/v2.1.0/ffmpeg-8.1.4.tar.xz) | SHA-256 校验清单与 LGPL-2.1 FFmpeg 源码包 |
+| **Windows 10 / 11（x64）** | [SoundBot-Setup-2.1.1.exe](https://github.com/Huckrick/SoundBot/releases/download/v2.1.1/SoundBot-Setup-2.1.1.exe) | 原生 Rust 后端 + FFmpeg 8.1.4 DLL + 官方 SQLite 3.55.0 DLL |
+| **macOS 14+（Apple Silicon）** | [SoundBot-2.1.1-arm64.dmg](https://github.com/Huckrick/SoundBot/releases/download/v2.1.1/SoundBot-2.1.1-arm64.dmg) | 原生 Rust 后端 + FFmpeg 8.1.4 dylib（ad-hoc 签名） |
+| **校验与对应源码** | [SHA256SUMS.txt](https://github.com/Huckrick/SoundBot/releases/download/v2.1.1/SHA256SUMS.txt) · [ffmpeg-8.1.4.tar.xz](https://github.com/Huckrick/SoundBot/releases/download/v2.1.1/ffmpeg-8.1.4.tar.xz) | SHA-256 校验清单与 LGPL-2.1 FFmpeg 源码包 |
 
-> 升级前请先关闭旧版 SoundBot 再直接覆盖安装。schema v9 音效库可直接读取，schema v0–v8 旧库会自动执行 `VACUUM INTO` 备份后事务升级。macOS 安装包使用 ad-hoc 签名，Windows 安装包未签名。[查看 v2.1.0 发行页](https://github.com/Huckrick/SoundBot/releases/tag/v2.1.0)
+> 升级前请先关闭旧版 SoundBot 再直接覆盖安装。schema v9 音效库可直接读取，schema v0–v8 旧库会自动执行 `VACUUM INTO` 备份后事务升级。macOS 安装包使用 ad-hoc 签名，Windows 安装包未签名。[查看 v2.1.1 发行页](https://github.com/Huckrick/SoundBot/releases/tag/v2.1.1)
 
 ---
 
-### v2.1.0 核心更新
+### v2.1.1 核心更新
 
-- **无限滚动虚拟列表与 Rust 内存/读取提速**：移除硬页数上限，支持滚动提前预加载波形/封面与离屏延迟卸载；底层重构为有界 SQLite 读连接池、全排序覆盖索引游标翻页、版本化缓存、并行批量波形解码、SHA-256 封面去重缓存，并修复奇数尾块 RIFF WAV 解析与原生头快速探针，彻底消除离屏画布与 `OfflineAudioContext` 内存泄露。
-- **真单/立体声高清波形、6400% 缩放与稳固框选**：升级为连续抗锯齿矢量包络 + 毫秒级局部高清双极性 `[min, max]` 波形接口，彻底消除放大马赛克（含工作台多轨剪辑缩放重绘）；`L`/`R`/`M` 声道标独立外置至左侧轴槽不再重叠波形；重构为全局 `window` 事件追踪，彻底修复快速拖拽框选丢失。
-- **通用 11 工具 MCP 与 API 交互中枢**：右侧 AI 面板升级为通用 MCP/API 中枢，提供绿/灰实时连接灯（仅显示客户端名）、文件夹检索范围锁定、AI 选音自动主界面展示、标签/分组自动整理与安全自由导出，同时严格保护原始音效样本只读。
-- **Wwise 新增音频、文件夹搜索与系统语言自适应**：工作台默认显示 **Wwise** 并新增 WAAPI「新增音频」导入；音效库/工作台瞬间切换；左侧栏移除冗余「全部素材/全部收藏」并新增全层级文件夹名称搜索；首次启动自动跟随系统语言，未适配语言默认显示英文。
+- **在目录树里定位文件夹**。输入名称后，左侧目录树会展开到匹配位置。用上下箭头或 F3 切换结果，按 Enter 选中目录。
+- **整理标签夹**。支持筛选标签和 UCS 分类、拖动标签归类、右键重命名标签夹。长列表分批加载。
+- **直接拖动淡化曲线**。在多轨工作台拖动淡入、淡出和交叉淡化的曲线手柄，或在菜单中预览预设和调整弧度。每段重叠都能单独设置或恢复默认值，试听与交付使用同一套 Rust 混音曲线。
 
 ---
 
@@ -178,3 +178,5 @@ npm run pack:rust -- --release --native-media native-media --out native-package
 ```
 
 首次启动自动跟随系统语言（未适配语言默认英文），内置简体中文、繁體中文、日本語、English、Português (Brasil) 与 Español 六种语言（**设置 → 常规 → 语言**）。遵循 [GPL-3.0-or-later](LICENSE) 协议，由 [Huckrick](https://github.com/Huckrick) 维护。[致谢与第三方声明](docs/credits.md) · [问题反馈](https://github.com/Huckrick/SoundBot/issues/new/choose)
+
+VST 是 Steinberg Media Technologies GmbH 的商标。SoundBot 通过 Rust 的 `vst3` 和 `com-scrape-types`（MIT 或 Apache-2.0）调用采用 MIT 许可的 VST 3 接口。第三方效果器由用户另行安装，遵循各自的许可。[VST 3 源码与许可](rust-backend/vendor/vst3/SOURCE.md)
