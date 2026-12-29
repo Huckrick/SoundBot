@@ -47,7 +47,11 @@
     const auditionEnd = () => Math.max(state.range?.[1] ?? state.selected?.duration ?? 0, renderedWave?.duration || 0);
     let libraryRevision = 0;
     let directoryRevision = 0;
+    let treeRequest = null;
     let treeView;
+    let renderedTreeView = null;
+    let renderedTreeLibrary = null;
+    let facetsLibrary = null;
     let folderSearchQuery = '';
     let folderSearchTimer = null;
     let folderSearchRequest = null;
@@ -1051,6 +1055,11 @@
         state.filter = {};
         expandedFolders.clear();
         folderNodeByKey.clear();
+        treeRequest?.abort();
+        treeRequest = null;
+        treeView = null;
+        renderedTreeView = null;
+        renderedTreeLibrary = null;
         clearTimeout(folderSearchTimer);
         folderSearchTimer = null;
         folderSearchRequest?.abort();
@@ -1063,6 +1072,7 @@
         if ($('treeSearch')) $('treeSearch').value = '';
         syncTreeSearchNav();
         state.facets = null;
+        facetsLibrary = null;
         renderFilterSummary();
         state.selectedIds.clear();
         state.jobs = [];
@@ -1691,8 +1701,11 @@
         state.filter = filter;
         $('tree').querySelectorAll('[data-folder]').forEach(row => row.classList.toggle('sel',
             Boolean(filter.folder) && folderKey(row.dataset.folder) === folderKey(filter.folder)));
-        $('tree').querySelectorAll('[data-group]').forEach(row => row.classList.toggle('sel',
-            Boolean(filter.group) && row.dataset.group === filter.group));
+        $('tree').querySelectorAll('[data-group]').forEach(row => {
+            const selected = Boolean(filter.group) && row.dataset.group === filter.group;
+            row.classList.toggle('sel', selected);
+            row.querySelector('.tree-label')?.setAttribute('aria-pressed', String(selected));
+        });
         updateTagSelection();
         renderFilterSummary();
         emitWorkspaceChange();
@@ -2303,79 +2316,172 @@
         }
     }
 
+    function normalizeFacets(facets) {
+        return {
+            tags: Array.isArray(facets?.tags) ? facets.tags : [],
+            groups: Array.isArray(facets?.groups) ? facets.groups : [],
+            tag_folders: Array.isArray(facets?.tag_folders) ? facets.tag_folders : [],
+            ucs: Array.isArray(facets?.ucs) ? facets.ucs : [],
+            filename_categories: Array.isArray(facets?.filename_categories) ? facets.filename_categories : []
+        };
+    }
+
+    function renderGroupTree(box, facets, scrollTop = 0) {
+        const fragment = document.createDocumentFragment();
+        fragment.append(button(t('新建分组…'), createGroup, 'view-item tree-command'));
+        const groups = Array.isArray(facets?.groups) ? facets.groups : [];
+        for (const group of groups) {
+            const row = el('div', null, 'tree-row group-row');
+            row.dataset.group = group.id;
+            const selected = state.filter.group === group.id;
+            row.classList.toggle('sel', selected);
+            const label = button(null, () => (state.filter.group === group.id
+                ? setFilter({}) : setFilter({ group: group.id })), 'tree-label');
+            label.append(el('span', group.name, 'tree-name'));
+            label.title = group.name;
+            label.setAttribute('aria-pressed', String(selected));
+            label.setAttribute('aria-haspopup', 'menu');
+            label.setAttribute('aria-expanded', 'false');
+            bindTreeMenu(row, label, event => openTreeMenu(label, [
+                [t('重命名分组…'), () => renameGroup(group)],
+                [t('删除分组…'), () => removeGroup(group)]
+            ], event, t('分组操作')));
+            const del = button('×', () => removeGroup(group), 'tree-nav-btn group-delete-btn');
+            del.title = t('删除分组');
+            del.setAttribute('aria-label', t('删除分组：{name}', { name: group.name }));
+            row.append(label, del);
+            fragment.append(row);
+        }
+        if (!groups.length) {
+            fragment.append(el('div', t('还没有分组'), 'tree-empty'));
+        }
+        box.replaceChildren(fragment);
+        box.scrollTop = scrollTop;
+    }
+
     async function renderTree() {
-        treeView = state.view;
+        const view = state.view;
+        const library = state.library?.id || null;
         renderViewTabs();
         closeFolderMenu();
+        treeRequest?.abort();
+        treeRequest = null;
         const generation = ++directoryRevision;
-        const library = state.library?.id;
         const box = $('tree');
-        const savedScroll = box ? box.scrollTop : 0;
+        const viewChanged = renderedTreeView !== view || renderedTreeLibrary !== library;
+        const savedScroll = (!viewChanged && box) ? box.scrollTop : 0;
         const searchWrap = $('treeSearchWrap');
         const searchInput = $('treeSearch');
+        if (view !== 'folder') {
+            clearTimeout(folderSearchTimer);
+            folderSearchTimer = null;
+            folderSearchRequest?.abort();
+            folderSearchRequest = null;
+            folderLocateRevision++;
+        }
         if (!library) {
             $('treeLabel').hidden = true;
             if (searchWrap) searchWrap.hidden = true;
             folderNodeByKey.clear();
             box.replaceChildren();
+            treeView = renderedTreeView = view;
+            renderedTreeLibrary = null;
             return;
         }
         const section = $('treeLabel');
-        const label = { folder: '来源目录' }[state.view];
+        const label = { folder: '来源目录' }[view];
         section.hidden = !label;
         section.textContent = label ? t(label) : '';
-        const showSearch = state.view === 'folder' || state.view === 'tag';
+        const showSearch = view === 'folder' || view === 'tag';
         if (searchWrap) searchWrap.hidden = !showSearch;
         if (searchInput && showSearch) {
-            const nextPlaceholder = state.view === 'folder' ? t('定位文件夹…') : t('筛选标签、UCS…');
+            const nextPlaceholder = view === 'folder' ? t('定位文件夹…') : t('筛选标签、UCS…');
             searchInput.placeholder = nextPlaceholder;
             searchInput.setAttribute('aria-label', nextPlaceholder);
-            const expectedVal = state.view === 'folder' ? folderSearchQuery : tagSearchQuery;
+            const expectedVal = view === 'folder' ? folderSearchQuery : tagSearchQuery;
             if (searchInput.value !== expectedVal) searchInput.value = expectedVal;
         }
         syncTreeSearchNav();
-        if (state.view === 'folder') {
-            const folders = await api.get(route('/catalog/folders', library));
-            if (generation !== directoryRevision) return;
-            folderNodeByKey.clear();
-            const visible = folders.filter(entry => !isHiddenFolder(entry.path, null));
-            const fragment = document.createDocumentFragment();
-            for (const entry of visible) fragment.append(folderNode(entry));
-            box.replaceChildren(fragment);
-            box.scrollTop = savedScroll;
-            if (folderSearchQuery.trim()) {
-                void attempt(() => runFolderSearch(false));
-            }
-        } else {
-            folderNodeByKey.clear();
-            if (state.view === 'fav') {
-                box.replaceChildren();
+
+        const isCurrent = controller => !controller.signal.aborted
+            && generation === directoryRevision
+            && state.library?.id === library
+            && state.view === view;
+
+        const renderFacetsView = (facets, scrollTop) => {
+            if (view === 'tag') {
+                const tagSections = el('div', null, 'tag-sections');
+                tagSections.id = 'tagSections';
+                box.replaceChildren(tagSections);
+                renderTagSections();
+                box.scrollTop = scrollTop;
             } else {
-                const facets = await api.get(route('/catalog/facets', library));
-                if (generation !== directoryRevision) return;
-                state.facets = facets;
-                renderFilterSummary();
-                if (state.view === 'tag') {
-                    const tagSections = el('div', null, 'tag-sections');
-                    tagSections.id = 'tagSections';
-                    box.replaceChildren(tagSections);
-                    renderTagSections();
-                    box.scrollTop = savedScroll;
-                } else {
-                    const fragment = document.createDocumentFragment();
-                    fragment.append(button(t('新建分组…'), createGroup, 'view-item tree-command'));
-                    for (const group of facets.groups) {
-                        const entry = button(group.name, () => (state.filter.group === group.id
-                            ? setFilter({}) : setFilter({ group: group.id })), 'view-item');
-                        entry.dataset.group = group.id;
-                        entry.classList.toggle('sel', state.filter.group === group.id);
-                        entry.title = group.name;
-                        fragment.append(entry);
-                    }
-                    box.replaceChildren(fragment);
-                    box.scrollTop = savedScroll;
-                }
+                renderGroupTree(box, facets, scrollTop);
             }
+            treeView = renderedTreeView = view;
+            renderedTreeLibrary = library;
+        };
+
+        if (view === 'fav') {
+            folderNodeByKey.clear();
+            box.replaceChildren();
+            box.scrollTop = 0;
+            treeView = renderedTreeView = 'fav';
+            renderedTreeLibrary = library;
+            return;
+        }
+
+        let showedCachedFacets = false;
+        if (viewChanged) {
+            folderNodeByKey.clear();
+            box.scrollTop = 0;
+            if ((view === 'tag' || view === 'group') && state.facets && facetsLibrary === library) {
+                renderFacetsView(state.facets, 0);
+                showedCachedFacets = true;
+            } else {
+                treeView = renderedTreeView = null;
+                renderedTreeLibrary = null;
+                box.replaceChildren(el('div', t('正在加载…'), 'tree-empty'));
+            }
+        } else if (view !== 'folder') {
+            folderNodeByKey.clear();
+        }
+
+        const controller = treeRequest = new AbortController();
+        try {
+            if (view === 'folder') {
+                const folders = await api.get(route('/catalog/folders', library), { signal: controller.signal });
+                if (!isCurrent(controller)) return;
+                folderNodeByKey.clear();
+                const visible = (Array.isArray(folders) ? folders : []).filter(entry => !isHiddenFolder(entry.path, null));
+                const fragment = document.createDocumentFragment();
+                for (const entry of visible) fragment.append(folderNode(entry));
+                box.replaceChildren(fragment);
+                box.scrollTop = savedScroll;
+                treeView = renderedTreeView = 'folder';
+                renderedTreeLibrary = library;
+                if (folderSearchQuery.trim()) {
+                    void attempt(() => runFolderSearch(false));
+                }
+            } else {
+                const facets = normalizeFacets(await api.get(route('/catalog/facets', library), { signal: controller.signal }));
+                if (!isCurrent(controller)) return;
+                state.facets = facets;
+                facetsLibrary = library;
+                renderFilterSummary();
+                const targetScroll = showedCachedFacets ? box.scrollTop : savedScroll;
+                renderFacetsView(facets, targetScroll);
+            }
+        } catch (error) {
+            if (error?.name === 'AbortError' || controller.signal.aborted) return;
+            if (generation === directoryRevision && state.library?.id === library && state.view === view && !showedCachedFacets && viewChanged) {
+                const retry = el('div', null, 'tree-empty');
+                retry.append(el('div', t('加载失败')), button(t('重试'), renderTree, 'ghost-btn tree-retry-btn'));
+                box.replaceChildren(retry);
+            }
+            throw error;
+        } finally {
+            if (treeRequest === controller) treeRequest = null;
         }
     }
 
@@ -2397,6 +2503,7 @@
         let loaded = false;
         let loadingPromise = null;
         const showChildren = async (open, focusLeaf = false) => {
+            if (state.view !== 'folder' || state.library?.id !== library || !wrapper.isConnected) return;
             if (!loaded) {
                 if (loadingPromise) {
                     await loadingPromise;
@@ -2405,7 +2512,7 @@
                     loadingPromise = (async () => {
                         try {
                             const rows = await api.get(route(`/catalog/folders?${new URLSearchParams({ folder: item.path })}`, library));
-                            if (state.library?.id !== library || !wrapper.isConnected) return;
+                            if (state.view !== 'folder' || state.library?.id !== library || !wrapper.isConnected) return;
                             const origin = root ?? item.path;
                             const visible = rows.filter(row => !isHiddenFolder(row.path, origin));
                             const fragment = document.createDocumentFragment();
@@ -2423,7 +2530,7 @@
                     })();
                     await loadingPromise;
                 }
-                if (!loaded || expand.classList.contains('leaf')) return;
+                if (!loaded || expand.classList.contains('leaf') || state.view !== 'folder' || !wrapper.isConnected) return;
             }
             children.hidden = !open;
             if (open) expandedFolders.add(pathKey); else expandedFolders.delete(pathKey);
@@ -2447,7 +2554,11 @@
         folderNodeByKey.set(pathKey, nodeHandle);
         if (item.canonical_path) folderNodeByKey.set(folderKey(item.canonical_path), nodeHandle);
         if (expandedFolders.has(pathKey) || selected?.startsWith(`${pathKey}/`)) {
-            queueMicrotask(() => { if (wrapper.isConnected) attempt(() => showChildren(true)); });
+            queueMicrotask(() => {
+                if (wrapper.isConnected && state.view === 'folder' && state.library?.id === library) {
+                    attempt(() => showChildren(true));
+                }
+            });
         }
         return wrapper;
     }
@@ -2803,36 +2914,104 @@
     }
 
     async function createGroup() {
+        const library = state.library?.id;
+        if (!library) return;
         const name = await promptText(t('分组名称'));
         if (!name) return;
-        await api.post(route('/folders'), { name });
+        const created = await api.post(route('/folders', library), { name });
+        if (state.library?.id !== library) return;
+        if (state.facets && facetsLibrary === library && created?.folder_id) {
+            state.facets.groups = [...state.facets.groups, { id: created.folder_id, name: created.name || name }];
+        } else {
+            state.facets = null;
+            facetsLibrary = null;
+        }
         await Promise.all([renderTree(), fillBulkGroups(), renderAssetGroups()]);
+    }
+
+    async function renameGroup(group) {
+        const library = state.library?.id;
+        if (!library || !group?.id) return;
+        const name = await promptText(t('重命名分组'), group.name);
+        if (!name || name === group.name) return;
+        await api.put(route(`/folders/${encodeURIComponent(group.id)}`, library), { name });
+        if (state.library?.id !== library) return;
+        if (state.facets && facetsLibrary === library) {
+            const target = state.facets.groups.find(item => item.id === group.id);
+            if (target) target.name = name;
+        }
+        renderFilterSummary();
+        await Promise.all([
+            state.view === 'group' ? renderTree() : Promise.resolve(),
+            fillBulkGroups(),
+            renderAssetGroups()
+        ]);
+        say(t('已重命名分组'));
+    }
+
+    async function removeGroup(group) {
+        const library = state.library?.id;
+        if (!library || !group?.id) return;
+        if (!await actionDialog({
+            message: t('删除分组「{name}」？', { name: group.name }),
+            detail: t('仅移除该分组，素材和原音频文件会保留。'),
+            confirm: t('删除')
+        })) return;
+        await api.delete(route(`/folders/${encodeURIComponent(group.id)}`, library));
+        if (state.library?.id !== library) return;
+        if (state.facets && facetsLibrary === library) {
+            state.facets.groups = state.facets.groups.filter(item => item.id !== group.id);
+        }
+        const clearingFilter = state.filter.group === group.id;
+        const tasks = [fillBulkGroups(), renderAssetGroups()];
+        if (clearingFilter) {
+            const next = { ...state.filter };
+            delete next.group;
+            tasks.push(setFilter(next));
+        } else {
+            renderFilterSummary();
+        }
+        if (state.view === 'group') tasks.push(renderTree());
+        await Promise.all(tasks);
+        say(t('已删除分组'));
     }
 
     async function renderAssetGroups() {
         const revision = ++groupRevision;
         if (!state.library || !isLibrary() || !$('tabGroups').classList.contains('on')) return;
+        const library = state.library.id;
         const selected = state.selected;
         const box = $('assetGroups');
-        box.textContent = selected ? t('正在读取分组…') : t('选择素材');
-        if (!selected) return;
-        const groups = await api.get(route(`/catalog/items/${encodeURIComponent(selected.id)}/groups`));
-        if (revision !== groupRevision || state.selected !== selected || !isLibrary()) return;
-        box.replaceChildren(...groups.map(group => {
+        box.textContent = t('正在读取分组…');
+        const groups = selected
+            ? await api.get(route(`/catalog/items/${encodeURIComponent(selected.id)}/groups`, library))
+            : normalizeFacets(await api.get(route('/catalog/facets', library))).groups;
+        if (revision !== groupRevision || state.library?.id !== library || state.selected !== selected || !isLibrary()) return;
+        const rows = [];
+        if (!selected && groups.length) rows.push(el('div', t('选择素材后可加入或移出分组'), 'sub group-hint'));
+        for (const group of groups) {
             const entry = el('div', null, 'group-entry');
-            const action = button(group.member ? t('移出') : t('加入'), async () => {
-                action.disabled = true;
-                try {
-                    await api.post(route('/catalog/update'), {
-                        ids: [selected.id], action: group.member ? 'ungroup' : 'group', value: group.id
-                    });
-                    await Promise.all([renderAssetGroups(), state.filter.group === group.id && loadItems(true)]);
-                } finally { action.disabled = false; }
-            }, 'pill-btn');
-            entry.append(el('span', group.name), action);
-            return entry;
-        }));
-        if (!groups.length) box.textContent = t('还没有分组');
+            const actions = el('div', null, 'group-entry-actions');
+            if (selected) {
+                const action = button(group.member ? t('移出') : t('加入'), async () => {
+                    action.disabled = true;
+                    try {
+                        await api.post(route('/catalog/update', library), {
+                            ids: [selected.id], action: group.member ? 'ungroup' : 'group', value: group.id
+                        });
+                        await Promise.all([renderAssetGroups(), state.filter.group === group.id && loadItems(true)]);
+                    } finally { action.disabled = false; }
+                }, 'pill-btn');
+                actions.append(action);
+            }
+            const del = button(t('删除'), () => removeGroup(group), 'ghost-btn');
+            del.setAttribute('aria-label', t('删除分组：{name}', { name: group.name }));
+            actions.append(del);
+            entry.append(el('span', group.name), actions);
+            rows.push(entry);
+        }
+        if (rows.length) box.replaceChildren(...rows);
+        else box.textContent = t('还没有分组');
     }
 
     async function editAssetInfo() {
@@ -2861,8 +3040,16 @@
     }
 
     async function fillBulkGroups() {
-        const { groups } = await api.get(route('/catalog/facets'));
-        $('bulkGroups').replaceChildren(...groups.map(group => {
+        const library = state.library?.id;
+        if (!library) {
+            $('bulkGroups').replaceChildren();
+            return;
+        }
+        const facets = normalizeFacets(await api.get(route('/catalog/facets', library)));
+        if (state.library?.id !== library) return;
+        state.facets = facets;
+        facetsLibrary = library;
+        $('bulkGroups').replaceChildren(...facets.groups.map(group => {
             const option = el('option', group.name); option.value = group.id; return option;
         }));
     }
@@ -3708,8 +3895,18 @@
         });
         document.querySelectorAll('#viewTabs button').forEach(node => {
             node.onclick = () => attempt(async () => {
-                state.view = node.dataset.view;
-                await Promise.all([setFilter({}), renderTree()]);
+                const previousView = state.view;
+                const nextView = node.dataset.view;
+                if (!nextView) return;
+                const hadFilter = Object.keys(state.filter).length > 0;
+                const needsListReload = hadFilter || Boolean(state.aiStage)
+                    || previousView === 'fav' || nextView === 'fav'
+                    || listQueryKey !== catalogKey();
+                state.view = nextView;
+                if (hadFilter) applyFilter({});
+                const treeTask = renderTree();
+                const listTask = needsListReload ? setFilter({}) : Promise.resolve();
+                await Promise.all([treeTask, listTask]);
             });
         });
         const treeSearch = $('treeSearch');

@@ -524,7 +524,7 @@ impl Catalog {
                     let tag_counts = db.query_map(
                         "SELECT t.value AS name, count(*) AS count
                          FROM files f, json_each(f.tags) t
-                         WHERE f.project_id=? AND f.tags IS NOT NULL AND f.tags<>'[]' AND f.tags<>''
+                         WHERE f.project_id=? AND f.tags IS NOT NULL AND f.tags<>'[]' AND f.tags<>'' AND json_valid(f.tags)
                          GROUP BY t.value",
                         &[Text(project)],
                         |row| Ok((row.text(0)?, row.integer(1).unwrap_or(0))),

@@ -33,13 +33,13 @@ Xiaomi led MiSans Global and produced it with Monotype and Hanyi. The embedded f
 
 VST 是 Steinberg Media Technologies GmbH 的商标。SoundBot 使用 Steinberg 的 VST 3.8.0 Build 66 接口（MIT）。独立宿主进程通过 Micah Johnston 的 `vst3 0.3.0` 和 `com-scrape-types 0.1.1` 调用这些接口。两个 Rust 包均可选 MIT 或 Apache-2.0。效果器由用户安装，按插件厂商条款授权。
 
-VST is a trademark of Steinberg Media Technologies GmbH. The isolated host uses Steinberg's VST 3.8.0 build 66 interfaces (MIT) through Micah Johnston's `vst3 0.3.0` and `com-scrape-types 0.1.1` (MIT OR Apache-2.0). Third-party plug-ins are installed separately and carry their own licenses. [Interface license](https://github.com/steinbergmedia/vst3_pluginterfaces/blob/v3.8.0_build_66/LICENSE.txt) · [Binding sources and revisions](https://github.com/Huckrick/SoundBot/blob/v2.1.1/rust-backend/vendor/vst3/SOURCE.md)
+VST is a trademark of Steinberg Media Technologies GmbH. The isolated host uses Steinberg's VST 3.8.0 build 66 interfaces (MIT) through Micah Johnston's `vst3 0.3.0` and `com-scrape-types 0.1.1` (MIT OR Apache-2.0). Third-party plug-ins are installed separately and carry their own licenses. [Interface license](https://github.com/steinbergmedia/vst3_pluginterfaces/blob/v3.8.0_build_66/LICENSE.txt) · [Binding sources and revisions](https://github.com/Huckrick/SoundBot/blob/v2.1.2/rust-backend/vendor/vst3/SOURCE.md)
 
 ## 随包许可与对应源码 / Installed notices and source
 
-SoundBot 2.1.1 动态加载未经修改的 FFmpeg 8.1.4（LGPL-2.1-or-later）。Windows 版本使用官方 SQLite 3.55.0 DLL，并附上构建使用的 MinGW-w64 winpthreads 许可。macOS 使用系统 SQLite。音频解码库、编译选项和许可与本版源码包对应。
+SoundBot 2.1.2 动态加载未经修改的 FFmpeg 8.1.4（LGPL-2.1-or-later）。Windows 版本使用官方 SQLite 3.55.0 DLL，并附上构建使用的 MinGW-w64 winpthreads 许可。macOS 使用系统 SQLite。音频解码库、编译选项和许可与本版源码包对应。
 
-SoundBot 2.1.1 dynamically loads FFmpeg 8.1.4 built from unmodified sources under LGPL-2.1-or-later. Windows ships the official SQLite 3.55.0 DLL and the MinGW-w64 winpthreads notice. macOS uses system SQLite. [FFmpeg source archive](https://github.com/Huckrick/SoundBot/releases/download/v2.1.1/ffmpeg-8.1.4.tar.xz) · [Build instructions](https://github.com/Huckrick/SoundBot/blob/v2.1.1/scripts/prepare_native_media.sh) · [Audio notices](https://github.com/Huckrick/SoundBot/blob/v2.1.1/tests/build/licenses/RUST_AUDIO_NOTICES.txt)
+SoundBot 2.1.2 dynamically loads FFmpeg 8.1.4 built from unmodified sources under LGPL-2.1-or-later. Windows ships the official SQLite 3.55.0 DLL and the MinGW-w64 winpthreads notice. macOS uses system SQLite. [FFmpeg source archive](https://github.com/Huckrick/SoundBot/releases/download/v2.1.2/ffmpeg-8.1.4.tar.xz) · [Build instructions](https://github.com/Huckrick/SoundBot/blob/v2.1.2/scripts/prepare_native_media.sh) · [Audio notices](https://github.com/Huckrick/SoundBot/blob/v2.1.2/tests/build/licenses/RUST_AUDIO_NOTICES.txt)
 
 | 应用资源内的路径 / Path within application resources | 内容 / Contents |
 | --- | --- |

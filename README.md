@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Huckrick/SoundBot/releases/latest"><img src="https://img.shields.io/badge/release-v2.1.1-18181b?style=flat-square&labelColor=09090b" alt="Release v2.1.1"></a>
+  <a href="https://github.com/Huckrick/SoundBot/releases/latest"><img src="https://img.shields.io/badge/release-v2.1.2-18181b?style=flat-square&labelColor=09090b" alt="Release v2.1.2"></a>
   <a href="https://github.com/Huckrick/SoundBot/actions/workflows/validate.yml"><img src="https://img.shields.io/github/actions/workflow/status/Huckrick/SoundBot/validate.yml?branch=main&style=flat-square&label=CI&labelColor=09090b" alt="CI status"></a>
   <a href="#architecture"><img src="https://img.shields.io/badge/backend-Rust%202024%20%C2%B7%20FFmpeg%208-27272a?style=flat-square&labelColor=09090b" alt="Rust 2024 and FFmpeg 8"></a>
   <a href="docs/automation.md"><img src="https://img.shields.io/badge/MCP-11%20Tools%20%C2%B7%20STDIO-27272a?style=flat-square&labelColor=09090b" alt="Universal MCP Server"></a>
@@ -48,23 +48,22 @@ SoundBot brings instant offline sound search, true mono/stereo HiDPI waveform & 
 
 ### Download SoundBot
 
-The current source version is **v2.1.1 (stable)**.
+The current source version is **v2.1.2 (stable)**.
 
-| Platform | v2.1.1 Installer | Runtime Bundle |
+| Platform | v2.1.2 Installer | Runtime Bundle |
 | --- | --- | --- |
-| **Windows 10 / 11 (x64)** | [SoundBot-Setup-2.1.1.exe](https://github.com/Huckrick/SoundBot/releases/download/v2.1.1/SoundBot-Setup-2.1.1.exe) | Native Rust backend + FFmpeg 8.1.4 DLLs + official SQLite 3.55.0 DLL |
-| **macOS 14+ (Apple silicon)** | [SoundBot-2.1.1-arm64.dmg](https://github.com/Huckrick/SoundBot/releases/download/v2.1.1/SoundBot-2.1.1-arm64.dmg) | Native Rust backend + FFmpeg 8.1.4 dylibs (ad-hoc signed) |
-| **Verification & Sources** | [SHA256SUMS.txt](https://github.com/Huckrick/SoundBot/releases/download/v2.1.1/SHA256SUMS.txt) · [ffmpeg-8.1.4.tar.xz](https://github.com/Huckrick/SoundBot/releases/download/v2.1.1/ffmpeg-8.1.4.tar.xz) | Checksums & corresponding LGPL-2.1 FFmpeg source |
+| **Windows 10 / 11 (x64)** | [SoundBot-Setup-2.1.2.exe](https://github.com/Huckrick/SoundBot/releases/download/v2.1.2/SoundBot-Setup-2.1.2.exe) | Native Rust backend + FFmpeg 8.1.4 DLLs + official SQLite 3.55.0 DLL |
+| **macOS 14+ (Apple silicon)** | [SoundBot-2.1.2-arm64.dmg](https://github.com/Huckrick/SoundBot/releases/download/v2.1.2/SoundBot-2.1.2-arm64.dmg) | Native Rust backend + FFmpeg 8.1.4 dylibs (ad-hoc signed) |
+| **Verification & Sources** | [SHA256SUMS.txt](https://github.com/Huckrick/SoundBot/releases/download/v2.1.2/SHA256SUMS.txt) · [ffmpeg-8.1.4.tar.xz](https://github.com/Huckrick/SoundBot/releases/download/v2.1.2/ffmpeg-8.1.4.tar.xz) | Checksums & corresponding LGPL-2.1 FFmpeg source |
 
-> Close SoundBot before updating, then install over the previous stable release. Existing schema v9 libraries open in place, schema v0–v8 libraries back up (`VACUUM INTO`) and migrate automatically, and original audio files on disk are never moved or modified. The macOS app is ad-hoc signed and the Windows installer ships unsigned. [Release v2.1.1](https://github.com/Huckrick/SoundBot/releases/tag/v2.1.1)
+> Close SoundBot before updating, then install over the previous stable release. Existing schema v9 libraries open in place, schema v0–v8 libraries back up (`VACUUM INTO`) and migrate automatically, and original audio files on disk are never moved or modified. The macOS app is ad-hoc signed and the Windows installer ships unsigned. [Release v2.1.2](https://github.com/Huckrick/SoundBot/releases/tag/v2.1.2)
 
 ---
 
-### What's New in v2.1.1
+### What's New in v2.1.2
 
-- **Find folders in place.** Search the folder tree to expand the path to a match. Use the arrows or F3 to move between matches and Enter to select a folder.
-- **Organize tags.** Filter tags and UCS categories, drag tags between folders, or rename a tag folder in its context menu. Long lists load in batches.
-- **Shape fades by ear.** Drag the curve handle on a fade or overlap, or open its menu to preview presets and adjust curvature. Each overlap can follow the track default or use its own settings. The Rust mixer uses the same curves for audition and delivery.
+- **Manage custom collections.** Delete or rename collections directly from the left sidebar (hover action and context menu) or the right-hand Collections panel while keeping all sound assets and original audio files intact.
+- **Reliable sidebar view switching.** Switching between Folder, Tag, Collection, and Favorites tabs immediately clears stale view content, cancels superseded requests and folder expansions, avoids redundant catalog reloads, and guards facets queries against malformed tag JSON.
 
 ---
 
@@ -138,23 +137,22 @@ SoundBot 将极速本机无限流检索、真单/立体声高清波形与多轨�
 
 ### 下载与升级
 
-当前源码版本为 **v2.1.1（稳定版）**。
+当前源码版本为 **v2.1.2（稳定版）**。
 
-| 平台 | v2.1.1 安装包 | 运行时内容 |
+| 平台 | v2.1.2 安装包 | 运行时内容 |
 | --- | --- | --- |
-| **Windows 10 / 11（x64）** | [SoundBot-Setup-2.1.1.exe](https://github.com/Huckrick/SoundBot/releases/download/v2.1.1/SoundBot-Setup-2.1.1.exe) | 原生 Rust 后端 + FFmpeg 8.1.4 DLL + 官方 SQLite 3.55.0 DLL |
-| **macOS 14+（Apple Silicon）** | [SoundBot-2.1.1-arm64.dmg](https://github.com/Huckrick/SoundBot/releases/download/v2.1.1/SoundBot-2.1.1-arm64.dmg) | 原生 Rust 后端 + FFmpeg 8.1.4 dylib（ad-hoc 签名） |
-| **校验与对应源码** | [SHA256SUMS.txt](https://github.com/Huckrick/SoundBot/releases/download/v2.1.1/SHA256SUMS.txt) · [ffmpeg-8.1.4.tar.xz](https://github.com/Huckrick/SoundBot/releases/download/v2.1.1/ffmpeg-8.1.4.tar.xz) | SHA-256 校验清单与 LGPL-2.1 FFmpeg 源码包 |
+| **Windows 10 / 11（x64）** | [SoundBot-Setup-2.1.2.exe](https://github.com/Huckrick/SoundBot/releases/download/v2.1.2/SoundBot-Setup-2.1.2.exe) | 原生 Rust 后端 + FFmpeg 8.1.4 DLL + 官方 SQLite 3.55.0 DLL |
+| **macOS 14+（Apple Silicon）** | [SoundBot-2.1.2-arm64.dmg](https://github.com/Huckrick/SoundBot/releases/download/v2.1.2/SoundBot-2.1.2-arm64.dmg) | 原生 Rust 后端 + FFmpeg 8.1.4 dylib（ad-hoc 签名） |
+| **校验与对应源码** | [SHA256SUMS.txt](https://github.com/Huckrick/SoundBot/releases/download/v2.1.2/SHA256SUMS.txt) · [ffmpeg-8.1.4.tar.xz](https://github.com/Huckrick/SoundBot/releases/download/v2.1.2/ffmpeg-8.1.4.tar.xz) | SHA-256 校验清单与 LGPL-2.1 FFmpeg 源码包 |
 
-> 升级前请先关闭旧版 SoundBot 再直接覆盖安装。schema v9 音效库可直接读取，schema v0–v8 旧库会自动执行 `VACUUM INTO` 备份后事务升级。macOS 安装包使用 ad-hoc 签名，Windows 安装包未签名。[查看 v2.1.1 发行页](https://github.com/Huckrick/SoundBot/releases/tag/v2.1.1)
+> 升级前请先关闭旧版 SoundBot 再直接覆盖安装。schema v9 音效库可直接读取，schema v0–v8 旧库会自动执行 `VACUUM INTO` 备份后事务升级。macOS 安装包使用 ad-hoc 签名，Windows 安装包未签名。[查看 v2.1.2 发行页](https://github.com/Huckrick/SoundBot/releases/tag/v2.1.2)
 
 ---
 
-### v2.1.1 核心更新
+### v2.1.2 核心更新
 
-- **在目录树里定位文件夹**。输入名称后，左侧目录树会展开到匹配位置。用上下箭头或 F3 切换结果，按 Enter 选中目录。
-- **整理标签夹**。支持筛选标签和 UCS 分类、拖动标签归类、右键重命名标签夹。长列表分批加载。
-- **直接拖动淡化曲线**。在多轨工作台拖动淡入、淡出和交叉淡化的曲线手柄，或在菜单中预览预设和调整弧度。每段重叠都能单独设置或恢复默认值，试听与交付使用同一套 Rust 混音曲线。
+- **支持删除与重命名新建分组**。可在左侧分组列表（悬停删除按钮或右键菜单）与右侧「分组」面板中直接删除或重命名分组，删除时自动清理对应筛选并保留全部素材与原音频文件。
+- **修复左侧视图切换卡在文件夹显示的问题**。在文件夹、标签、分组、收藏之间切换时，立即清理旧视图节点、取消过期请求与子目录展开、避免无筛选切换时重复重载列表，并加固后端标签统计查询。
 
 ---
 

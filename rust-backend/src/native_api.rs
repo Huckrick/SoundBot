@@ -270,18 +270,20 @@ impl Native {
                 ));
             }
             (&Method::PUT, ["", "api", "v1", "projects", project, "folders", group]) => {
-                return Some(change_reply(
-                    self.library.edit_group(project, group, &payload),
-                    "folder_not_found",
-                    "分组不存在",
-                ));
+                let before = catalog.data_version();
+                let res = self.library.edit_group(project, group, &payload);
+                if matches!(res, Ok(true)) {
+                    catalog.mark_tag_folders_changed(before, catalog.data_version(), project);
+                }
+                return Some(change_reply(res, "folder_not_found", "分组不存在"));
             }
             (&Method::DELETE, ["", "api", "v1", "projects", project, "folders", group]) => {
-                return Some(change_reply(
-                    self.library.detach_group(project, group),
-                    "folder_not_found",
-                    "分组不存在",
-                ));
+                let before = catalog.data_version();
+                let res = self.library.detach_group(project, group);
+                if matches!(res, Ok(true)) {
+                    catalog.mark_tag_folders_changed(before, catalog.data_version(), project);
+                }
+                return Some(change_reply(res, "folder_not_found", "分组不存在"));
             }
             (&Method::DELETE, ["", "api", "v1", "projects", project, "sources", source]) => {
                 match self.library.detach_source(project, source) {
@@ -428,7 +430,12 @@ impl Native {
                 {
                     return Some(invalid_request());
                 }
-                self.library.create_group(project, &payload)
+                let before = catalog.data_version();
+                let res = self.library.create_group(project, &payload);
+                if res.is_ok() {
+                    catalog.mark_tag_folders_changed(before, catalog.data_version(), project);
+                }
+                res
             }
             (&Method::POST, ["", "api", "v1", "projects", project, "catalog", "update"]) => {
                 let Ok(update) = serde_json::from_value(payload) else {
@@ -2664,6 +2671,7 @@ mod tests {
         write_const(&b);
 
         let library = Library::open(&data).unwrap();
+        let db_path = library.database().to_path_buf();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -2824,6 +2832,100 @@ mod tests {
                 convex > neutral + 0.1 && neutral > concave + 0.1,
                 "expected convex ({convex}) > neutral ({neutral}) > concave ({concave})"
             );
+
+            // Create, rename, and delete a custom collection; verify facets update immediately
+            // and assets remain intact after collection deletion.
+            let created_group = parse(
+                server
+                    .dispatch(call(
+                        Method::POST,
+                        "/api/v1/projects/default/folders",
+                        json!({"name": "Combat"}),
+                    ))
+                    .await,
+            )
+            .await;
+            let group_id = created_group["folder_id"].as_str().unwrap().to_owned();
+            let grouped = server
+                .dispatch(call(
+                    Method::POST,
+                    "/api/v1/projects/default/catalog/update",
+                    json!({"ids": [id_a], "action": "group", "value": group_id}),
+                ))
+                .await;
+            assert_eq!(grouped.status(), StatusCode::OK);
+            let renamed_group = server
+                .dispatch(call(
+                    Method::PUT,
+                    &format!("/api/v1/projects/default/folders/{group_id}"),
+                    json!({"name": "Boss Combat"}),
+                ))
+                .await;
+            assert_eq!(renamed_group.status(), StatusCode::OK);
+            let facets_with_group = parse(
+                server
+                    .dispatch(call(Method::GET, "/api/v1/projects/default/catalog/facets", Value::Null))
+                    .await,
+            )
+            .await;
+            assert!(facets_with_group["groups"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|g| g["id"] == group_id && g["name"] == "Boss Combat"));
+
+            let deleted_group = server
+                .dispatch(call(
+                    Method::DELETE,
+                    &format!("/api/v1/projects/default/folders/{group_id}"),
+                    Value::Null,
+                ))
+                .await;
+            assert_eq!(deleted_group.status(), StatusCode::OK);
+            let facets_after_delete = parse(
+                server
+                    .dispatch(call(Method::GET, "/api/v1/projects/default/catalog/facets", Value::Null))
+                    .await,
+            )
+            .await;
+            assert!(facets_after_delete["groups"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|g| g["id"] != group_id));
+            let missing_delete = server
+                .dispatch(call(
+                    Method::DELETE,
+                    &format!("/api/v1/projects/default/folders/{group_id}"),
+                    Value::Null,
+                ))
+                .await;
+            assert_eq!(missing_delete.status(), StatusCode::NOT_FOUND);
+            let remaining = parse(
+                server
+                    .dispatch(call(Method::GET, "/api/v1/projects/default/catalog", Value::Null))
+                    .await,
+            )
+            .await;
+            assert!(remaining["files"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|file| file["id"] == id_a));
+
+            // Malformed tags JSON on a row must not break /catalog/facets.
+            let db_conn = crate::sqlite::Connection::open_writer(&db_path).unwrap();
+            db_conn
+                .query(
+                    "UPDATE files SET tags='not-valid-json' WHERE file_uuid=?",
+                    &[crate::sqlite::Parameter::Text(&id_a)],
+                )
+                .unwrap();
+            drop(db_conn);
+            let facets_after_corrupt_tags = server
+                .dispatch(call(Method::GET, "/api/v1/projects/default/catalog/facets", Value::Null))
+                .await;
+            assert_eq!(facets_after_corrupt_tags.status(), StatusCode::OK);
         });
     }
 }

@@ -4,6 +4,17 @@ Release history for SoundBot. Download current Windows and macOS installers from
 
 ## [Unreleased] / 未发布
 
+## [2.1.2] - 2026-12-29
+
+### Added / 新增
+
+- Support deleting and renaming custom collections directly from the left sidebar (hover action and context menu) and the right-hand Collections panel, clearing active collection filters safely while preserving all sound assets and original audio files. / 支持在左侧分组视图（悬停删除按钮与右键菜单）及右侧分组面板中删除或重命名新建分组，删除时自动清理对应筛选且保留所有素材与原音频文件。
+
+### Fixed / 修复
+
+- Fix an intermittent issue where switching between the Folder, Tag, and Collection sidebar tabs could get stuck displaying the Folder tree by immediately clearing stale view DOM on tab changes, aborting superseded sidebar requests and pending folder expansions, avoiding redundant catalog reloads, and guarding `json_each(f.tags)` with `json_valid(f.tags)` in Rust facets queries. / 修复在左侧栏切换文件夹、标签、分组视图时有概率卡在文件夹显示的问题：切换视图时立即清理旧视图节点、取消过期的目录/标签请求与子目录展开、避免无筛选切换时重复重载列表，并在 Rust 统计查询中为 `json_each(f.tags)` 增加 `json_valid(f.tags)` 防护。
+- Preserve `file_facets` and `root_folders` cache entries in the Rust backend when creating, renaming, or deleting custom collections. / 在 Rust 后端创建、重命名或删除分组时保留 `file_facets` 与 `root_folders` 缓存，避免不必要的全量统计重算。
+
 ## [2.1.1] - 2026-12-28
 
 ### Added / 新增
@@ -449,7 +460,8 @@ This historical prerelease is available as a source tag. The public release list
 - The Windows release gate starts the frozen backend with a clean `PATH` and no system FFmpeg, then requires the complete format matrix, exact waveforms, CLAP, Chroma, hybrid search, `win-unpacked`, and NSIS installer integrity checks to pass before publishing. / Windows 发布门禁会在干净 `PATH`、无系统 FFmpeg 下启动冻结后端，并要求全格式矩阵、精确波形、CLAP、Chroma、混合搜索、`win-unpacked` 与 NSIS 安装包完整性检查全部通过后才允许发布。
 - CI builds Windows x64 and macOS arm64 only on native runners and blocks release creation if any functional smoke test, model check, metadata check, package check, or installer check fails. / CI 仅在原生 runner 构建 Windows x64 与 macOS arm64，并在任一功能冒烟、模型、元数据、应用包或安装包检查失败时阻止创建 Release。
 
-[Unreleased]: https://github.com/Huckrick/SoundBot/compare/v2.1.1...HEAD
+[Unreleased]: https://github.com/Huckrick/SoundBot/compare/v2.1.2...HEAD
+[2.1.2]: https://github.com/Huckrick/SoundBot/compare/v2.1.1...v2.1.2
 [2.1.1]: https://github.com/Huckrick/SoundBot/compare/v2.1.0...v2.1.1
 [2.1.0]: https://github.com/Huckrick/SoundBot/compare/v2.0.2...v2.1.0
 [2.0.2]: https://github.com/Huckrick/SoundBot/compare/v2.0.1...v2.0.2

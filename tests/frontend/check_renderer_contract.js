@@ -301,6 +301,11 @@ async function main() {
   assert(workspace.includes('appendTagEntriesChunked(') && workspace.includes('bindTagDropZone(') &&
     workspace.includes('renameTagFolder('),
     'tag sidebar must support chunked/lazy rendering, drag-drop, and tag folder rename');
+  assert(workspace.includes('treeRequest?.abort()') && workspace.includes('renderedTreeView !== view') &&
+    workspace.includes('function renderGroupTree(') && workspace.includes('async function removeGroup(') &&
+    workspace.includes('async function renameGroup(') && workspace.includes('group-delete-btn') &&
+    workspace.includes('api.delete(route(`/folders/${encodeURIComponent(group.id)}`, library))'),
+    'sidebar must cancel stale tree requests on tab switch and allow deleting and renaming custom groups');
   assert(timeline.includes('function evalCurve(') && timeline.includes('function shapeFromMidY(') &&
     timeline.includes('function showCurvePopover(') && timeline.includes('clip-fade-bend') &&
     timeline.includes('crossfade-bend') && timeline.includes('crossfade_override_shapes'),
