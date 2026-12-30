@@ -900,16 +900,41 @@ dialog.modal{color:var(--tx1);margin:auto}
 .settings-group{border:0;margin:0 0 14px;min-inline-size:0}
 .settings-group legend{font-size:12px;font-weight:650;color:var(--tx2);margin-bottom:6px}
 #btnDawDirectory{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.automation-entry{display:flex;align-items:center;gap:12px;padding:7px 0}
-.automation-entry>span{flex:1;min-width:0;overflow-wrap:anywhere}
-.automation-libraries{display:flex;flex-wrap:wrap;gap:10px 18px;margin:10px 0}
-.automation-library{display:flex;align-items:center;gap:7px;max-width:100%;overflow-wrap:anywhere}
-.automation-client{padding:14px 0;border-bottom:1px solid var(--line)}
-.settings-content .automation-toggle{display:flex;align-items:center;gap:8px;color:var(--tx1)}
+#settings-automation{font-size:12px;color:var(--tx1);line-height:1.55}
+#settings-automation .sub{font-size:11.5px;line-height:1.6;color:var(--tx2);margin:4px 0 0;overflow-wrap:anywhere}
+#settings-automation .automation-section{padding:14px 0;border-top:1px solid var(--line)}
+#settings-automation .automation-section:first-child{padding-top:0;border:0}
+.automation-entry{display:flex;align-items:center;gap:9px;min-width:0}
+.automation-entry>span,.automation-entry>strong{min-width:0;overflow-wrap:anywhere}
+.automation-entry>span:first-child,.automation-entry>strong:first-child{flex:1}
+.automation-entry>button{flex:none}
+.automation-entry+.automation-entry{margin-top:7px}
+.automation-state{font-size:11px;color:var(--tx2);display:inline-flex;align-items:center;gap:6px}
+.automation-client{padding:12px;margin-top:9px;background:var(--glass-card);border:1px solid var(--glass-card-border);border-radius:var(--r-inner)}
+.automation-client .automation-entry{flex-wrap:wrap}
+.automation-client-actions,.automation-form-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:12px}
+.automation-client-actions select{font-size:11.5px;height:29px;max-width:100%;min-width:0}
+.automation-client-actions button:last-child{margin-left:auto;color:var(--tx3)}
+.automation-client-actions button:last-child:hover{color:var(--danger,var(--tx1))}
+#settings-automation summary{cursor:pointer;font-weight:600;overflow-wrap:anywhere}
+#settings-automation summary::marker{color:var(--tx3)}
+#settings-automation .set-row{margin:12px 0}
+#settings-automation .set-row input{margin:0}
+.automation-libraries{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr));gap:8px 14px;margin:8px 0 14px;padding:10px 12px;background:var(--well-bg);border-radius:var(--r-sm);max-height:155px;overflow:auto}
+.automation-library{display:flex;align-items:center;gap:8px;min-width:0;overflow-wrap:anywhere;font-size:11.5px}
+.automation-library:first-child{grid-column:1/-1}
+.automation-library:has(input:disabled){color:var(--tx3)}
 #settings-automation input[type=checkbox]{accent-color:var(--tx1);width:14px;height:14px;flex:none}
-#settings-automation .set-row:has(button){display:flex;gap:10px;flex-wrap:wrap}
-.automation-path,.automation-config{overflow-wrap:anywhere;white-space:pre-wrap;user-select:text}
-.automation-config{font-size:11px;background:var(--well-bg);border:1px solid var(--panel-border);padding:12px;border-radius:var(--r-inner)}
+.automation-directories:not(:empty),#automationReviews{margin-top:9px}
+.automation-form-actions{justify-content:space-between}
+#automationDefaultPath,.automation-directories{user-select:text;overflow-wrap:anywhere}
+.mcp-config-actions{flex-wrap:wrap}
+.mcp-hub{max-height:65%;overflow:auto;overscroll-behavior:contain}
+#mcpHubStatus,#mcpExportDirBtn,#mcpTopLabel{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#mcpStatusPill{max-width:190px}
+.mcp-hub-sub{color:var(--tx2);line-height:1.55}
+.mcp-format-tabs{grid-template-columns:repeat(auto-fit,minmax(80px,1fr))}
+#mcpConfigClient{width:100%;min-width:0;font-size:11px;height:27px}
 #automationNotice[hidden]{display:none}
 .assistant-settings{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:8px 12px;align-items:center}
 .assistant-settings label{font-size:11.5px;color:var(--tx2)}
@@ -1233,7 +1258,7 @@ dialog.modal{color:var(--tx1);margin:auto}
               <span class="mcp-lock-tag" title="原始音频样本严格只读，AI 仅可整理库数据与安全导出">原样本只读</span>
               <button type="button" class="switch" id="mcpQuickToggle" role="switch" aria-checked="false" aria-label="一键启用 MCP"></button>
             </div>
-            <div class="mcp-hub-sub" id="mcpHubSub">一键开启后，支持 Claude、Cursor、Codex、Antigravity 等任意 MCP 客户端直接接管检索、分类与导出。</div>
+            <div class="mcp-hub-sub" id="mcpHubSub">首次快捷启用将共享全部音效库。可在设置中单独授权。</div>
             <div class="mcp-quick-row">
               <button type="button" class="ghost-btn on" id="mcpAutoStage" aria-pressed="true" title="AI 挑选或渲染后自动在主界面展示">自动展示</button>
               <button type="button" class="ghost-btn" id="mcpConfigToggle" aria-expanded="false">连接配置 ▾</button>
@@ -1247,6 +1272,7 @@ dialog.modal{color:var(--tx1);margin:auto}
               </select>
             </div>
             <div class="mcp-config-box hidden" id="mcpConfigBox">
+              <select id="mcpConfigClient" aria-label="已授权客户端"></select>
               <div class="mcp-format-tabs" id="mcpFormatTabs" role="tablist" aria-label="MCP 客户端配置格式">
                 <button type="button" class="on" data-fmt="json">通用 JSON</button>
                 <button type="button" data-fmt="claude_code">Claude Code</button>
@@ -1409,19 +1435,36 @@ dialog.modal{color:var(--tx1);margin:auto}
       </nav>
       <div class="settings-content">
         <section class="settings-page hidden" id="settings-automation">
-          <fieldset class="settings-group">
-            <legend>自动化与 MCP</legend>
-            <p class="sub">开放通用 MCP 协议给 Claude、Cursor、Codex、Antigravity 等任意 AI 客户端：支持自主浏览目录、检索、分类整理、实时主界面展示与安全自由导出。原始音效文件严格只读，绝不被修改。</p>
-            <div class="set-row"><label class="automation-toggle"><input type="checkbox" id="automationEnabled"><span>启用自动化访问</span></label></div>
-            <div class="set-row"><label for="automationClientName">客户端名称</label><input type="text" id="automationClientName" value="SoundBot MCP" maxlength="80"></div>
-            <p class="sub">允许访问的音效库</p>
-            <div id="automationLibraries" class="automation-libraries"></div>
-            <p class="sub">常用导出目录（可选，AI 也可自由导出至任意非音效库目录）</p>
-            <div id="automationDirectories" class="automation-directories"></div>
-            <div class="set-row"><button class="ghost-btn" id="automationAddDirectory">添加导出目录</button><button class="pill-btn" id="automationCreate">授权客户端</button></div>
-          </fieldset>
-          <fieldset class="settings-group"><legend>已授权客户端</legend><div id="automationClients"></div></fieldset>
-          <fieldset class="settings-group"><legend>最近 AI 展示记录</legend><div id="automationReviews"></div></fieldset>
+          <div class="automation-section">
+            <div class="automation-entry">
+              <strong>启用自动化访问</strong>
+              <span class="automation-state"><i class="mcp-dot" id="automationDot"></i><span id="automationStatus"></span></span>
+              <button type="button" class="switch" role="switch" id="automationEnabled" aria-checked="false" aria-label="启用自动化访问"></button>
+            </div>
+            <p class="sub">先在本机检索，再发送短片段供模型试听。客户端可能将音频传给云端模型。</p>
+            <p class="sub">原件只读。客户端可以整理标签、混音，并导出到素材目录之外的可写位置。</p>
+          </div>
+          <div class="automation-section">
+            <div class="automation-entry"><strong>已授权客户端</strong><button class="ghost-btn" id="automationAddClient" aria-expanded="false" aria-controls="automationForm">新增客户端</button></div>
+            <div id="automationClients"></div>
+            <div class="automation-client hidden" id="automationForm">
+              <div class="set-row"><label for="automationClientName">客户端名称</label><input type="text" id="automationClientName" value="SoundBot MCP" maxlength="80"></div>
+              <strong id="automationScopeLabel">允许访问的音效库</strong>
+              <div id="automationLibraries" class="automation-libraries" role="group" aria-labelledby="automationScopeLabel"></div>
+              <strong>常用导出目录</strong>
+              <p class="sub">优先使用第一个可用目录，留空时跟随默认导出目录。</p>
+              <div id="automationDirectories" class="automation-directories"></div>
+              <div class="automation-form-actions"><button class="ghost-btn" id="automationAddDirectory">添加导出目录</button><button class="pill-btn solid" id="automationCreate">授权并启用</button></div>
+            </div>
+          </div>
+          <div class="automation-section">
+            <div class="automation-entry"><strong>默认导出目录</strong><button type="button" class="ghost-btn" id="automationResetDir">复位</button><button type="button" class="ghost-btn" id="automationChooseDir">更改目录…</button></div>
+            <p class="sub" id="automationDefaultPath"></p>
+          </div>
+          <details class="automation-section" id="automationHistory">
+            <summary>最近展示的结果</summary>
+            <div id="automationReviews"></div>
+          </details>
         </section>
         <section class="settings-page" id="settings-general">
           <div class="set-row">

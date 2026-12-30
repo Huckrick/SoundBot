@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use std::fs;
-use std::io::{self, ErrorKind, Seek, SeekFrom, Write};
+use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 
@@ -432,6 +432,39 @@ pub(crate) fn automation_excerpt(
 ) -> Result<u64> {
     let frames = time_frames(duration, rate)?;
     let source_start = time_frames(start, rate)?;
+    ensure!(frames > 0, "Empty preview interval");
+    // Preserve PCM16 exactly on re-audition, including full-scale transients.
+    // Copy only sample data, never source metadata or other RIFF chunks.
+    if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("wav"))
+        && let Ok(mut wave) = crate::wave::Wave::open(path)
+        && let Ok((format, data)) = wave.pcm()
+        && matches!(format.sample, crate::wave::Sample::Integer16)
+        && format.rate == rate
+        && format.channels == usize::from(channels)
+    {
+        let stride = format.frame_bytes() as u64;
+        let bytes = frames * stride;
+        ensure!(bytes + 44 <= 6 * 1024 * 1024, "Preview too large");
+        ensure!(
+            (source_start + frames) * stride <= data.size,
+            "Truncated audio"
+        );
+        wave.reader
+            .seek(SeekFrom::Start(data.offset + source_start * stride))?;
+        output.write_all(&crate::audio::wav_header(
+            rate,
+            channels,
+            16,
+            bytes.try_into()?,
+        )?)?;
+        ensure!(
+            io::copy(&mut wave.reader.take(bytes), output)? == bytes,
+            "Incomplete preview"
+        );
+        return Ok(bytes + 44);
+    }
     let tracks = vec![
         json!({"clips":[{"path":path,"start":0,"frames":frames,"source_start":source_start,
         "gain":1.0,"pan":[],"fade_in_curve":"linear","fade_out_curve":"linear"}],

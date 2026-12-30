@@ -36,11 +36,18 @@ impl Service {
         action: &str,
         payload: &Value,
     ) -> Result<Value> {
+        let mut assets = HashSet::new();
+        let mut result_id = None;
         let kind = match action {
             "previews" => {
                 for clip in list(payload, "clips", 3)? {
                     if clip["asset_id"].is_string() == clip["result_id"].is_string() {
                         return Err(invalid());
+                    }
+                    if clip["asset_id"].is_string() {
+                        assets.insert(field(clip, "asset_id", 64)?);
+                    } else {
+                        result_id = Some(hex_field(clip, "result_id")?);
                     }
                     number(clip, "start", 0.0, 0.0, 86_400.0)?;
                     number(clip, "duration", 6.0, f64::EPSILON, 30.0)?;
@@ -49,10 +56,17 @@ impl Service {
             }
             "renders" => {
                 let mut size = 0;
+                validate_effects(payload.get("master_effects"))?;
+                if payload
+                    .get("include_tail")
+                    .is_some_and(|value| !value.is_boolean())
+                {
+                    return Err(invalid());
+                }
                 for track in list(payload, "tracks", 32)? {
-                    reject_foreign_effects(track)?;
+                    validate_effects(track.get("effects"))?;
                     for clip in list(track, "clips", 128)? {
-                        field(clip, "file_id", 64)?;
+                        assets.insert(field(clip, "file_id", 64)?);
                         let duration = number(clip, "duration", 0.0, f64::EPSILON, 600.0)?;
                         let start = number(clip, "start", 0.0, 0.0, 600.0)?;
                         if duration <= 0.0 || start + duration > 600.0 {
@@ -62,7 +76,7 @@ impl Service {
                                 "A render is limited to 10 minutes and 256 MiB",
                             ));
                         }
-                        reject_foreign_effects(clip)?;
+                        validate_effects(clip.get("effects"))?;
                         size += 1;
                     }
                 }
@@ -78,7 +92,7 @@ impl Service {
                     return Err(invalid());
                 }
                 if has_result {
-                    hex_field(payload, "result_id")?;
+                    result_id = Some(hex_field(payload, "result_id")?);
                 } else {
                     field(payload, "asset_id", 64)?;
                 }
@@ -94,22 +108,18 @@ impl Service {
             }
             _ => return Err(invalid()),
         };
-        let requested_workflow = payload["workflow_id"]
-            .as_str()
-            .filter(|s| !s.is_empty());
-        if let Some(id) = requested_workflow
-            && !security::valid_hex(id, 32)
-        {
-            return Err(invalid());
-        }
-        if kind == "automation_preview" && requested_workflow.is_none() {
-            return Err(invalid());
-        }
+        let requested_library = if payload["library_id"].is_null() {
+            None
+        } else {
+            Some(field(payload, "library_id", 128)?)
+        };
         let data = payload.to_string();
         let hash = security::digest(serde_json::to_vec(&(kind, payload))?.as_slice());
         let key = if kind == "automation_preview" {
             security::id()
-        } else if let Some(explicit) = payload["idempotency_key"].as_str().filter(|s| !s.is_empty())
+        } else if let Some(explicit) = payload["idempotency_key"]
+            .as_str()
+            .filter(|s| !s.is_empty())
         {
             if explicit.chars().count() > 128 || explicit.contains('\0') {
                 return Err(invalid());
@@ -119,14 +129,6 @@ impl Service {
             security::id()
         };
         let job = db.transaction(|| {
-            let workflow = if let Some(id) = requested_workflow {
-                let workflow_data = self.workflow(db, client, id)?;
-                (id.to_owned(), field(&workflow_data, "project_id", 128)?.to_owned())
-            } else {
-                let project = self.resolve_library(client, payload["library_id"].as_str())?;
-                let id = self.ensure_workflow(db, client, None, &project, 120.0, &json!({}))?;
-                (id, project)
-            };
             self.client(db, &client.id)?;
             if let Some(previous) = one(db,"SELECT json_object('id',job_id,'hash',request_hash)
                 FROM automation_jobs WHERE client_id=? AND request_key=?", &[Text(&client.id),Text(&key)])? {
@@ -135,6 +137,41 @@ impl Service {
                 }
                 return Ok(field(&previous,"id",32)?.to_owned());
             }
+            // Reuse the result's budget without probing files on the submission thread.
+            // The worker checks source fingerprints and the artifact before decoding.
+            let requested_workflow = if !payload["workflow_id"].is_null() {
+                Some(hex_field(payload, "workflow_id")?.to_owned())
+            } else if let Some(result) = result_id {
+                Some(db.query("SELECT workflow_id FROM automation_artifacts WHERE id=? AND client_id=?",
+                    &[Text(result),Text(&client.id)])?.pop().ok_or_else(expired)?)
+            } else {
+                None
+            };
+            let workflow = if let Some(id) = requested_workflow.as_deref() {
+                let workflow_data = self.workflow(db, client, id)?;
+                if requested_library.is_some_and(|lib| workflow_data["project_id"] != lib) {
+                    return Err(fault(StatusCode::CONFLICT,"workflow_library_mismatch","A workflow belongs to one library"));
+                }
+                (id.to_owned(), field(&workflow_data, "project_id", 128)?.to_owned())
+            } else {
+                let project = self.resolve_library(client, requested_library)?;
+                let id = self.ensure_workflow(db, client, None, &project, 120.0, &json!({}))?;
+                // Only seed new workflows. Never replace an existing candidate's fingerprint.
+                if !assets.is_empty() {
+                    let ids = serde_json::to_string(&assets)?;
+                    let registered = db.query(
+                        "INSERT INTO automation_candidates (workflow_id, file_id, fingerprint)
+                         SELECT ?, file_uuid, coalesce(source_fingerprint, '') FROM files
+                         WHERE project_id=? AND missing=0 AND file_uuid IN (SELECT value FROM json_each(?))
+                         RETURNING file_id",
+                        &[Text(&id), Text(&project), Text(&ids)],
+                    )?;
+                    if registered.len() != assets.len() {
+                        return Err(asset_unavailable());
+                    }
+                }
+                (id, project)
+            };
             if !db.query("SELECT 'full' FROM jobs WHERE kind GLOB 'automation_*' AND state IN ('pending','running') LIMIT 1 OFFSET 17", &[])?.is_empty() {
                 return Err(fault(StatusCode::SERVICE_UNAVAILABLE,"automation_busy","The audio task queue is full"));
             }
@@ -150,7 +187,7 @@ impl Service {
     }
 
     pub(super) fn job(&self, db: &Connection, client: &Client, id: &str) -> Result<Value> {
-        let mut value = one(db,"SELECT json_object('job_id',j.id,'workflow_id',a.workflow_id,'state',j.state,'stage',j.stage,
+        let mut value = one(db,"SELECT json_object('job_id',j.id,'kind',j.kind,'workflow_id',a.workflow_id,'state',j.state,'stage',j.stage,
             'processed',j.processed,'total',j.total,'result',json(a.result),'error',json(CASE WHEN j.error_code IS NOT NULL
             THEN json_object('code',j.error_code,'message',j.error_message) END)) FROM jobs j
             JOIN automation_jobs a ON a.job_id=j.id WHERE j.id=? AND a.client_id=?", &[Text(id),Text(&client.id)])?
@@ -463,8 +500,9 @@ impl Service {
             }
             let key = security::digest(
                 serde_json::to_vec(&(
-                    "preview-rust-1",
+                    "preview-rust-2",
                     &client.id,
+                    &sources,
                     &path,
                     fingerprint(&path)?,
                     start,
@@ -548,6 +586,8 @@ impl Service {
             return Err(invalid());
         }
         let request = json!({"project_id":project,"tracks":payload["tracks"],
+            "master_effects":payload.get("master_effects").cloned().unwrap_or_else(|| json!([])),
+            "include_tail":payload["include_tail"].as_bool().unwrap_or(false),
             "rate":payload["rate"],"channels":payload["channels"]});
         let mut artifact = self.create_artifact(
             db,
@@ -574,49 +614,51 @@ impl Service {
         check: impl Fn() -> Result<()>,
     ) -> Result<Value> {
         let project = field(workflow, "project_id", 128)?;
-        let (directory, strict_match) = if let Some(dir_id) =
-            payload["directory_id"].as_str().filter(|s| !s.is_empty())
-        {
-            let dir = db
-                .query(
-                    "SELECT path FROM automation_directories WHERE id=? AND client_id=?",
-                    &[Text(dir_id), Text(&client.id)],
-                )?
-                .pop()
-                .ok_or_else(|| {
+        let (directory, strict_match) =
+            if let Some(dir_id) = payload["directory_id"].as_str().filter(|s| !s.is_empty()) {
+                let dir = db
+                    .query(
+                        "SELECT path FROM automation_directories WHERE id=? AND client_id=?",
+                        &[Text(dir_id), Text(&client.id)],
+                    )?
+                    .pop()
+                    .ok_or_else(|| {
+                        fault(
+                            StatusCode::FORBIDDEN,
+                            "directory_forbidden",
+                            "Choose an authorized output directory",
+                        )
+                    })?;
+                (PathBuf::from(dir), true)
+            } else if let Some(out_dir) = payload["output_dir"].as_str().filter(|s| !s.is_empty()) {
+                let candidate = PathBuf::from(out_dir);
+                if !candidate.is_absolute() {
+                    return Err(invalid());
+                }
+                if candidate
+                    .components()
+                    .any(|part| part == std::path::Component::ParentDir)
+                {
+                    return Err(invalid());
+                }
+                let parent = candidate
+                    .ancestors()
+                    .find(|path| path.exists())
+                    .ok_or_else(invalid)?;
+                if self.is_protected_library_dir(db, parent)? {
+                    return Err(source_protected());
+                }
+                fs::create_dir_all(&candidate).map_err(|_| {
                     fault(
-                        StatusCode::FORBIDDEN,
-                        "directory_forbidden",
-                        "Choose an authorized output directory",
+                        StatusCode::BAD_REQUEST,
+                        "invalid_directory",
+                        "Cannot create or access the requested output directory",
                     )
                 })?;
-            (PathBuf::from(dir), true)
-        } else if let Some(out_dir) = payload["output_dir"].as_str().filter(|s| !s.is_empty()) {
-            let candidate = PathBuf::from(out_dir);
-            if !candidate.is_absolute() {
-                return Err(invalid());
-            }
-            fs::create_dir_all(&candidate).map_err(|_| {
-                fault(
-                    StatusCode::BAD_REQUEST,
-                    "invalid_directory",
-                    "Cannot create or access the requested output directory",
-                )
-            })?;
-            (candidate.canonicalize().unwrap_or(candidate), false)
-        } else {
-            let fallback = db
-                .query(
-                    "SELECT path FROM automation_directories WHERE client_id=? ORDER BY rowid LIMIT 1",
-                    &[Text(&client.id)],
-                )?
-                .pop()
-                .map(PathBuf::from);
-            match fallback {
-                Some(path) if path.is_dir() => (path, true),
-                _ => (self.default_export_dir()?, false),
-            }
-        };
+                (candidate.canonicalize().unwrap_or(candidate), false)
+            } else {
+                (self.client_export_dir(db, client)?, true)
+            };
 
         let verify_directory = || -> Result<()> {
             let physical = directory
@@ -638,12 +680,8 @@ impl Service {
                 ));
             }
             // Iron Rule: never allow exports into registered library source directories.
-            if !strict_match && self.is_protected_library_dir(db, &physical)? {
-                return Err(fault(
-                    StatusCode::FORBIDDEN,
-                    "source_protected",
-                    "Cannot export into a registered sound library source directory; original samples are strictly read-only",
-                ));
+            if self.is_protected_library_dir(db, &physical)? {
+                return Err(source_protected());
             }
             Ok(())
         };
@@ -1138,8 +1176,16 @@ impl Service {
     }
 }
 
-fn reject_foreign_effects(scope: &Value) -> Result<()> {
-    if let Some(effects) = scope.get("effects") {
+pub(super) fn source_protected() -> anyhow::Error {
+    fault(
+        StatusCode::FORBIDDEN,
+        "source_protected",
+        "Choose a destination outside registered sound library source directories",
+    )
+}
+
+fn validate_effects(effects: Option<&Value>) -> Result<()> {
+    if let Some(effects) = effects {
         let effects = effects.as_array().ok_or_else(invalid)?;
         if effects.len() > 12
             || effects.iter().any(|effect| {

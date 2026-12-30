@@ -4,6 +4,22 @@ Release history for SoundBot. Download current Windows and macOS installers from
 
 ## [Unreleased] / 未发布
 
+## [2.1.3] - 2026-12-30
+
+### Added / 新增
+
+- Audition selected library assets directly over MCP, replay individual candidates and review a time range of the final mix as native WAV audio. / MCP 支持直接试听已选素材、单条复听候选和按区间回听混音成品，返回原生 WAV 音频。
+- Apply built-in master effects and optionally keep their tails when rendering. / 混音支持内置总线效果，可选保留效果尾音。
+
+### Changed / 优化
+
+- Manage clients, library scope, copy formats and export preferences together in Automation & MCP. New Codex configurations distinguish read-only tools from changes. / 重整自动化与 MCP 设置，集中管理客户端、音效库范围、配置格式和导出目录。新生成的 Codex 配置区分只读与写入操作。
+- Pass matching PCM16 samples through unchanged and check the remaining listening budget before sending a batch. / 匹配格式的 16 位 PCM 试听直接读取原采样，整批发送前检查剩余试听预算。
+
+### Fixed / 修复
+
+- Opening configuration no longer grants access. Restricted clients cannot see other libraries’ selections. Registered export destinations respect source protection and retain their order. / 查看配置不会自动授权。受限客户端无法读取其他库的选中信息，已登记的导出位置按顺序使用并检查来源目录保护。
+
 ## [2.1.2] - 2026-12-29
 
 ### Added / 新增

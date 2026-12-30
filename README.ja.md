@@ -10,12 +10,12 @@ SoundBot は、ゲームオーディオ制作向けの無料のオープンソ�
 
 内蔵 EQ の拡大エディター。試聴しながらスペクトラムを確認し、波形の再生位置と左右のレベルも見られます。
 
-## v2.1.2 の変更点
+## v2.1.3 の変更点
 
-対象バージョンは **v2.1.2** です。[v2.1.2 の公式リリースページ](https://github.com/Huckrick/SoundBot/releases/tag/v2.1.2) で Windows / macOS インストーラーとチェックサムを確認できます。
+対象バージョンは **v2.1.3** です。[v2.1.3 の公式リリースページ](https://github.com/Huckrick/SoundBot/releases/tag/v2.1.3) で Windows / macOS インストーラーとチェックサムを確認できます。
 
-- 左サイドバーのコレクション一覧（ホバー時の削除ボタン・右クリックメニュー）および右側のコレクションパネルから、作成したコレクションの削除や名前変更ができるようになりました。素材と元の音声ファイルは保持されます。
-- 左サイドバーでフォルダー／タグ／コレクションを切り替える際、まれにフォルダー表示のまま固まる不具合を修正しました。切り替え時に古い表示と進行中リクエストを即時クリア・キャンセルし、不要な一覧再読み込みも抑制します。
+- 選択した音声の試聴、候補ごとの再試聴、マスターエフェクトの適用、書き出し前のミックスの区間試聴に対応しました。
+- 「オートメーションと MCP」でクライアントごとに共有ライブラリと書き出し先を管理できます。設定を表示するだけではアクセスを許可しません。
 
 ## ライブラリと MCP 連携
 
@@ -26,7 +26,9 @@ SoundBot は、ゲームオーディオ制作向けの無料のオープンソ�
 - **OS 言語の自動追従**：初回起動時にシステム言語を自動検出し、未対応言語では英語（English）を既定表示します（**設定 → 一般 → 言語** でいつでも変更可能）。
 
 1. 右パネルの **MCP** スイッチ（または **設定 → オートメーションと MCP**）をオンにし、クライアント形式（汎用 JSON / Claude Code / Codex / CLI）を選んでワンクリックで設定をコピーします。
-2. 接続中のクライアントは `get_context`、`browse_library`、`search_sounds`、`inspect_sounds`、`get_audio_previews`、`organize_library`、`show_in_soundbot`、`render_mix`、`export_audio` を自律的に利用できます。[設定例・ツール仕様・制限](docs/automation.md)
+2. 接続中のクライアントは `get_context`、`browse_library`、`search_sounds`、`inspect_sounds`、`get_audio_previews`、`organize_library`、`show_in_soundbot`、`render_mix`、`get_job`、`cancel_job`、`export_audio` を自律的に利用できます。[設定例・ツール仕様・制限](docs/automation.md)
+
+**エージェントによる試聴** 設定で共有するライブラリを選びます。クイック設定では今後追加するライブラリも共有されます。まずローカルで検索し、候補の短い WAV だけを音声入力対応のクライアントからモデルに渡します。候補を一つずつ聴き直したり、書き出し前にミックスの一部を確認したりできます。[接続と試聴の確認手順](docs/automation.md#agent-listening)
 
 ## ダウンロードとインストール
 
@@ -39,7 +41,7 @@ SoundBot は、ゲームオーディオ制作向けの無料のオープンソ�
 
 ダウンロードしたファイルの SHA-256 は、macOS では `shasum -a 256 <ファイル>`、Windows の PowerShell では `Get-FileHash -Algorithm SHA256 <ファイル>` で確認できます。同じリリースの `SHA256SUMS.txt` と照合してください。OS によって起動がブロックされた場合は、リリースノートで署名の状況を確認してください。
 
-SoundBot は [FFmpeg](https://ffmpeg.org/) 8.1.4 の共有ライブラリを LGPL-2.1-or-later の下で使用しています。[対応するソースコード](https://github.com/Huckrick/SoundBot/releases/download/v2.1.2/ffmpeg-8.1.4.tar.xz)
+SoundBot は [FFmpeg](https://ffmpeg.org/) 8.1.4 の共有ライブラリを LGPL-2.1-or-later の下で使用しています。[対応するソースコード](https://github.com/Huckrick/SoundBot/releases/download/v2.1.3/ffmpeg-8.1.4.tar.xz)
 
 ## 使い方
 

@@ -1605,7 +1605,7 @@ function setupIpcHandlers() {
       const q = value => JSON.stringify(String(value));
       text = `SOUNDBOT_USER_DATA_DIR=${q(userData)} ${q(executable)} ${args.map(q).join(' ')}\n`;
     } else {
-      text = `[mcp_servers.soundbot]\ncommand = ${JSON.stringify(executable)}\nargs = ${JSON.stringify(args)}\n\n[mcp_servers.soundbot.env]\nSOUNDBOT_USER_DATA_DIR = ${JSON.stringify(userData)}\n`;
+      text = `[mcp_servers.soundbot]\ncommand = ${JSON.stringify(executable)}\nargs = ${JSON.stringify(args)}\ndefault_tools_approval_mode = "writes"\n\n[mcp_servers.soundbot.env]\nSOUNDBOT_USER_DATA_DIR = ${JSON.stringify(userData)}\n`;
     }
     if (copy) clipboard.writeText(text);
     return text;

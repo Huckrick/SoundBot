@@ -247,6 +247,9 @@ impl Bridge {
         let body = match name {
             "get_context" => self.json(Method::GET, "/context", None).await?,
             "get_job" | "cancel_job" => {
+                if name == "get_job" && args.get("include_audio").is_some_and(|v| !v.is_boolean()) {
+                    return Err(invalid());
+                }
                 let id = args["job_id"]
                     .as_str()
                     .filter(|id| valid_hex(id, 32))
@@ -257,7 +260,7 @@ impl Bridge {
                 } else {
                     let job = self.json(Method::GET, &format!("/jobs/{id}"), None).await?;
                     if args["include_audio"] == true {
-                        return Ok(self.audio(job).await);
+                        return self.job_audio(job, args).await;
                     }
                     job
                 }
@@ -267,6 +270,13 @@ impl Bridge {
                     .get("request")
                     .filter(|request| request.is_object())
                     .ok_or_else(invalid)?;
+                if name == "get_audio_previews"
+                    && request
+                        .get("include_audio")
+                        .is_some_and(|v| !v.is_boolean())
+                {
+                    return Err(invalid());
+                }
                 let path = match name {
                     "browse_library" => "/browse",
                     "search_sounds" => "/search",
@@ -280,18 +290,10 @@ impl Bridge {
                 };
                 let mut body = self.json(Method::POST, path, Some(request)).await?;
                 if name == "get_audio_previews" {
-                    let until = Instant::now() + Duration::from_secs(20);
-                    while matches!(body["state"].as_str(), Some("pending" | "running"))
-                        && Instant::now() < until
-                    {
-                        let id = body["job_id"]
-                            .as_str()
-                            .filter(|id| valid_hex(id, 32))
-                            .ok_or_else(invalid)?;
-                        sleep(Duration::from_millis(200)).await;
-                        body = self.json(Method::GET, &format!("/jobs/{id}"), None).await?;
+                    if request["include_audio"] != false {
+                        return self.audio(self.wait_preview(body).await?, None, None).await;
                     }
-                    return Ok(self.audio(body).await);
+                    body["audio_count"] = json!(0);
                 }
                 body
             }
@@ -299,48 +301,171 @@ impl Bridge {
         Ok(json!({"content":[text(&body)],"isError":false}))
     }
 
-    async fn audio(&self, job: Value) -> Value {
-        let mut content = vec![text(&job)];
-        let state = job["state"].as_str();
-        if state != Some("completed") {
-            let failed = matches!(state, Some("failed" | "cancelled"));
-            if !failed {
-                content.push(json!({"type":"text","text":"Poll get_job with include_audio=true when complete."}));
+    async fn job_audio(&self, job: Value, args: &Value) -> ToolResult<Value> {
+        if job["kind"] == "automation_render" {
+            if args.get("preview_index").is_some() {
+                return Err(invalid());
             }
-            return json!({"content":content,"isError":failed});
-        }
-        let previews = job["result"]["previews"].as_array();
-        for preview in previews.into_iter().flatten().take(3) {
-            let result = async {
-                let id = preview["result_id"].as_str().filter(|id| valid_hex(id, 32)).ok_or_else(invalid)?;
-                let workflow = job["workflow_id"].as_str().filter(|id| valid_hex(id, 32)).ok_or_else(invalid)?;
-                let data = self.call(Method::GET, &format!("/media/{id}?workflow_id={workflow}"), None, true).await?;
-                if !data.starts_with(b"RIFF") || data.get(8..12) != Some(b"WAVE") {
-                    return Err(json!({"code":"invalid_audio","message":"SoundBot did not return PCM WAV audio"}));
+            if job["state"] != "completed" {
+                let mut receipt = job;
+                let failed = matches!(receipt["state"].as_str(), Some("failed" | "cancelled"));
+                receipt["audio_count"] = json!(0);
+                if !failed {
+                    receipt["poll"] = json!({"job_id": receipt["job_id"], "include_audio":true});
+                    for key in ["audio_start", "audio_duration"] {
+                        if let Some(value) = args.get(key) {
+                            receipt["poll"][key] = value.clone();
+                        }
+                    }
                 }
-                Ok(data)
-            }.await;
-            match result {
-                Ok(data) => {
-                    content.push(text(&json!({"asset_id":preview["asset_id"],"source_result_id":preview["source_result_id"],
-                        "name":preview["name"],"start":preview["start"],"duration":preview["duration"],"channels":preview["channels"]})));
+                return Ok(json!({"content":[text(&receipt)],"isError":failed}));
+            }
+            let request = json!({
+                "workflow_id": job["workflow_id"],
+                "clips": [{
+                    "result_id": job["result"]["result_id"],
+                    "start": args["audio_start"],
+                    "duration": args["audio_duration"]
+                }]
+            });
+            let queued = self.json(Method::POST, "/previews", Some(&request)).await?;
+            return self
+                .audio(self.wait_preview(queued).await?, None, Some(job))
+                .await;
+        }
+        if job["kind"] == "automation_export" {
+            return Err(
+                json!({"code":"audio_unavailable","message":"Use the original render job or request an asset preview."}),
+            );
+        }
+        if args.get("audio_start").is_some() || args.get("audio_duration").is_some() {
+            return Err(invalid());
+        }
+        let index = args
+            .get("preview_index")
+            .map(|i| i.as_u64().filter(|n| *n < 3).ok_or_else(invalid))
+            .transpose()?;
+        self.audio(job, index, None).await
+    }
+
+    async fn wait_preview(&self, mut job: Value) -> ToolResult<Value> {
+        let until = Instant::now() + Duration::from_secs(20);
+        while matches!(job["state"].as_str(), Some("pending" | "running")) && Instant::now() < until
+        {
+            let id = job["job_id"]
+                .as_str()
+                .filter(|id| valid_hex(id, 32))
+                .ok_or_else(invalid)?;
+            sleep(Duration::from_millis(150)).await;
+            job = self.json(Method::GET, &format!("/jobs/{id}"), None).await?;
+        }
+        Ok(job)
+    }
+
+    async fn audio(
+        &self,
+        job: Value,
+        index: Option<u64>,
+        render: Option<Value>,
+    ) -> ToolResult<Value> {
+        let id = job["job_id"]
+            .as_str()
+            .filter(|id| valid_hex(id, 32))
+            .ok_or_else(invalid)?;
+        let workflow = job["workflow_id"]
+            .as_str()
+            .filter(|id| valid_hex(id, 32))
+            .ok_or_else(invalid)?;
+        let mut header = match render {
+            Some(mut original) => {
+                original["preview_job_id"] = json!(id);
+                original["preview_state"] = job["state"].clone();
+                original["preview_error"] = job["error"].clone();
+                original
+            }
+            None => job.clone(),
+        };
+        header["audio_count"] = json!(0);
+        if job["state"] != "completed" {
+            let failed = matches!(job["state"].as_str(), Some("failed" | "cancelled"));
+            if !failed {
+                header["poll"] = json!({"job_id":id,"include_audio":true});
+                if let Some(i) = index {
+                    header["poll"]["preview_index"] = json!(i);
+                }
+            }
+            return Ok(json!({"content":[text(&header)],"isError":failed}));
+        }
+
+        let previews = job["result"]["previews"].as_array().filter(|p| !p.is_empty()).ok_or_else(||
+            json!({"code":"audio_unavailable","message":"Only preview and render jobs support include_audio. Use the original render job or request an asset preview."})
+        )?;
+        if index.is_some_and(|i| i >= previews.len() as u64) {
+            return Err(invalid());
+        }
+        let selected = previews
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| index.is_none_or(|n| n == *i as u64));
+        let seconds: f64 = selected
+            .clone()
+            .filter_map(|(_, p)| p["duration"].as_f64())
+            .sum();
+        let usage = &job["usage"];
+        if let (Some(sent), Some(budget)) =
+            (usage["sent_seconds"].as_f64(), usage["budget"].as_f64())
+            && sent + seconds > budget + 0.0001
+        {
+            return Err(
+                json!({"code":"audio_budget_exceeded","job_id":id,"usage":usage,"requested_seconds":seconds,
+                "message":"Select one preview_index with get_job or request a shorter excerpt."}),
+            );
+        }
+
+        let mut content = vec![Value::Null];
+        let mut count = 0;
+        for (i, preview) in selected {
+            let media = preview["result_id"]
+                .as_str()
+                .filter(|id| valid_hex(id, 32))
+                .ok_or_else(invalid)?;
+            let data = self
+                .call(
+                    Method::GET,
+                    &format!("/media/{media}?workflow_id={workflow}"),
+                    None,
+                    true,
+                )
+                .await;
+            match data {
+                Ok(data) if data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WAVE") => {
+                    content.push(text(&json!({"preview_index":i,"asset_id":preview["asset_id"],"source_result_id":preview["source_result_id"],
+                        "name":preview["name"],"start":preview["start"],"duration":preview["duration"],
+                        "sample_rate":preview["sample_rate"],"channels":preview["channels"]})));
                     content.push(
                         json!({"type":"audio","mimeType":"audio/wav","data":STANDARD.encode(data)}),
                     );
+                    count += 1;
                 }
-                Err(error) => {
-                    content.push(text(&error));
-                    return json!({"content":content,"isError":true});
+                failed => {
+                    header["audio_error"] = failed.err().unwrap_or_else(
+                        || json!({"code":"invalid_audio","message":"Expected PCM WAV audio"}),
+                    );
+                    header["resume_preview_index"] = json!(i);
+                    break;
                 }
             }
         }
-        if previews.is_some()
-            && let Some(id) = job["job_id"].as_str().filter(|id| valid_hex(id, 32))
-            && let Ok(current) = self.json(Method::GET, &format!("/jobs/{id}"), None).await
-        {
-            content.push(text(&json!({"usage":current["usage"]})));
+        if let Ok(current) = self.json(Method::GET, &format!("/jobs/{id}"), None).await {
+            header["usage"] = current["usage"].clone();
+        } else {
+            header["usage"] = Value::Null;
         }
-        json!({"content":content,"isError":false})
+        header["audio_count"] = json!(count);
+        content[0] = text(&header);
+        let mut reply = json!({"isError":count == 0});
+        reply["content"] = Value::Array(content);
+        Ok(reply)
     }
 
     async fn json(&self, method: Method, path: &str, payload: Option<&Value>) -> ToolResult<Value> {

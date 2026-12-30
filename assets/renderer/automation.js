@@ -6,7 +6,14 @@
     const base = '/api/v1/automation/admin';
     const directories = new Set();
 
-    let settingsData = null;
+    let selectedClientId = null;
+    let configKey = null;
+    let clientKey = null;
+    let refreshId = 0;
+    let folderRequest = 0;
+    let activityKey = null;
+    let reviewKey = null;
+    let accessPending = false;
     let liveData = null;
     let reviews = [];
     let pollTimer = null;
@@ -22,9 +29,16 @@
     let cachedFoldersLibrary = null;
     let cachedFolders = [];
 
+    const formats = () => [...document.querySelectorAll('#mcpFormatTabs button')];
+
     function activeClient() {
-        const clients = liveData?.clients || settingsData?.clients || [];
-        return clients.find(c => c.online) || clients[0] || null;
+        return liveData?.clients?.find(c => c.id === selectedClientId);
+    }
+
+    function selectFormat(value) {
+        selectedFormat = value;
+        localStorage.setItem('soundbot-mcp-format', value);
+        renderHub();
     }
 
     function cleanAgentLabel(client) {
@@ -67,9 +81,15 @@
         const select = $('mcpFolderScope');
         if (!select) return;
         const libraryId = state.library?.id;
+        if (cachedFoldersLibrary !== libraryId) {
+            cachedFolders = [];
+            if (folderScopeMode !== '__all__') folderScopeMode = '__follow__';
+        }
         if (libraryId && (force || cachedFoldersLibrary !== libraryId)) {
             try {
+                const request = ++folderRequest;
                 const folders = await api.get(`/api/v1/projects/${encodeURIComponent(libraryId)}/folders`);
+                if (request !== folderRequest || state.library?.id !== libraryId) return;
                 cachedFoldersLibrary = libraryId;
                 cachedFolders = Array.isArray(folders) ? folders : [];
             } catch {
@@ -107,22 +127,48 @@
         const preview = $('mcpConfigPreview');
         if (!box || box.classList.contains('hidden') || !preview) return;
         const client = activeClient();
-        if (!client) {
-            preview.textContent = t('开启上方开关后将自动生成通用 MCP 客户端配置。');
+        const key = client && client.id + '/' + selectedFormat;
+        if (!key) {
+            configKey = null;
+            preview.textContent = t('请先在客户端管理中授权。');
             return;
         }
+        if (key === configKey) return;
+        configKey = key;
+        preview.textContent = '';
         try {
-            preview.textContent = await desktop.automation.configuration(client.id, false, selectedFormat);
+            const value = await desktop.automation.configuration(client.id, false, selectedFormat);
+            if (configKey === key) preview.textContent = value;
         } catch (error) {
-            preview.textContent = error?.message || t('无法生成 MCP 配置');
+            if (configKey === key) {
+                configKey = null;
+                preview.textContent = error?.message || t('无法生成 MCP 配置');
+            }
         }
     }
 
     function renderHub() {
-        const enabled = Boolean(liveData?.enabled ?? settingsData?.enabled);
-        const clients = liveData?.clients || settingsData?.clients || [];
+        const enabled = Boolean(liveData?.enabled);
+        const clients = liveData?.clients || [];
         const onlineClients = clients.filter(c => c.online);
-        const primaryOnline = onlineClients[0];
+        const primaryOnline = enabled && onlineClients[0];
+        const choices = $('mcpConfigClient');
+        if (!activeClient()) selectedClientId = clients[0]?.id || null;
+        const key = JSON.stringify(clients.map(c => [c.id, c.name]));
+        if (choices.dataset.clients !== key) {
+            choices.dataset.clients = key;
+            choices.replaceChildren(...clients.map(c => Object.assign(el('option', c.name), { value: c.id })));
+        }
+        choices.value = selectedClientId || '';
+        choices.hidden = !clients.length;
+        $('mcpCopyConfig').disabled = !activeClient();
+        $('automationEnabled').classList.toggle('on', enabled);
+        $('automationEnabled').setAttribute('aria-checked', String(enabled));
+        $('automationDot').classList.toggle('online', Boolean(primaryOnline));
+        $('automationStatus').textContent = !enabled ? t('MCP 未开启') : primaryOnline ? t('MCP 已连接') : t('MCP 就绪');
+        $('automationDefaultPath').textContent = liveData?.default_export_directory || customExportDir || '—';
+        $('automationResetDir').hidden = !customExportDir;
+        renderClients(clients, enabled);
         const stateKind = !enabled ? 'off' : primaryOnline ? 'online' : 'ready';
 
         // Topbar MCP connection status pill
@@ -156,19 +202,19 @@
                 hubStatus.textContent = `${t('MCP 已连接')} · ${agentName}`;
                 if (hubSub) {
                     const extra = onlineClients.length > 1 ? ` (+${onlineClients.length - 1})` : '';
-                    hubSub.textContent = `${t('已放权：可自主检索、整理分类、主界面展示与安全导出')}${extra}`;
+                    hubSub.textContent = `${t('支持检索、片段试听、混音回听与导出。')}${extra}`;
                 }
             } else if (stateKind === 'ready') {
                 hubStatus.textContent = t('MCP 已就绪');
                 if (hubSub) {
                     hubSub.textContent = clients.length
                         ? t('等待外部 AI 客户端接入（点击「连接配置」一键复制）')
-                        : t('点击「连接配置」或上方开关创建通用 MCP 接入');
+                        : t('请先在客户端管理中授权。');
                 }
             } else {
                 hubStatus.textContent = t('MCP 未开启');
                 if (hubSub) {
-                    hubSub.textContent = t('一键开启后，支持 Claude、Cursor、Codex、Antigravity 等任意 MCP 客户端直接接管检索、分类与导出。');
+                    hubSub.textContent = clients.length ? t('已暂停访问，保留现有授权。') : t('首次快捷启用将共享全部音效库。可在设置中单独授权。');
                 }
             }
         }
@@ -181,7 +227,7 @@
 
         const exportBtn = $('mcpExportDirBtn');
         if (exportBtn) {
-            const activeDir = customExportDir || liveData?.default_export_directory;
+            const activeDir = liveData?.default_export_directory || customExportDir;
             exportBtn.textContent = activeDir ? `${t('导出')} · ${folderLeaf(activeDir)}` : t('导出目录');
             exportBtn.title = activeDir
                 ? `${t('AI 默认导出目录')}：${activeDir}`
@@ -190,13 +236,18 @@
 
         for (const tab of document.querySelectorAll('#mcpFormatTabs button')) {
             tab.classList.toggle('on', tab.dataset.fmt === selectedFormat);
+            tab.setAttribute('aria-selected', String(tab.dataset.fmt === selectedFormat));
+            tab.setAttribute('role', 'tab');
         }
+        for (const select of document.querySelectorAll('.automation-client-actions select')) select.value = selectedFormat;
         void renderConfigPreview();
 
         // Live MCP Activity Strip
         const activityBox = $('mcpActivityBox');
         const activities = liveData?.activities || [];
-        if (activityBox) {
+        const nextActivity = JSON.stringify(activities.slice(-5));
+        if (activityBox && activityKey !== nextActivity) {
+            activityKey = nextActivity;
             if (!activities.length) {
                 activityBox.classList.add('hidden');
                 activityBox.replaceChildren();
@@ -237,65 +288,105 @@
         return ids.map(id => w.libraryName(state.libraries.find(item => item.id === id))).filter(Boolean).join(' · ');
     }
 
-    async function settings() {
-        const data = await api.get(`${base}/live`).catch(() => api.get(`${base}/settings`));
-        settingsData = data;
-        if (data.activities) liveData = data;
-        $('automationEnabled').checked = Boolean(data.enabled);
-        const existingChecks = [...$('automationLibraries').querySelectorAll('input:checked')].map(node => node.value);
-        const checked = new Set(existingChecks.length ? existingChecks : ['*']);
-        const allRow = el('label', null, 'automation-library');
-        const allInput = el('input');
-        allInput.type = 'checkbox';
-        allInput.value = '*';
-        allInput.checked = checked.has('*');
-        allRow.append(allInput, el('span', t('全部音效库（含新建库）')));
-        const libraryRows = state.libraries.map(library => {
-            const row = el('label', null, 'automation-library');
-            const input = el('input');
-            input.type = 'checkbox';
-            input.value = library.id;
-            input.checked = checked.has(library.id);
-            row.append(input, el('span', w.libraryName(library)));
-            return row;
-        });
-        $('automationLibraries').replaceChildren(allRow, ...libraryRows);
+    function setForm(open) {
+        $('automationForm').classList.toggle('hidden', !open);
+        $('automationAddClient').setAttribute('aria-expanded', String(open));
+        $('automationAddClient').textContent = open ? t('取消') : t('新增客户端');
+        if (open) {
+            renderLibraries(true);
+            const names = new Set(liveData?.clients?.map(client => client.name));
+            let name = 'SoundBot MCP';
+            for (let n = 2; names.has(name); n++) name = 'SoundBot MCP ' + n;
+            $('automationClientName').value = name;
+            $('automationClientName').select();
+            $('automationForm').scrollIntoView({ block: 'nearest' });
+        } else {
+            directories.clear();
+            renderDirectories();
+        }
+    }
 
-        const clients = (data.clients || []).map(client => {
+    function renderLibraries(reset = false) {
+        const list = $('automationLibraries');
+        const checked = new Set(!reset && list.childElementCount
+            ? [...list.querySelectorAll('input:checked')].map(node => node.value)
+            : [state.library?.id]);
+        const entries = [['*', t('全部音效库（含新建库）')], ...state.libraries.map(lib => [lib.id, w.libraryName(lib)])];
+        list.replaceChildren(...entries.map(([id, name]) => {
+            const row = el('label', null, 'automation-library');
+            const input = Object.assign(el('input'), { type: 'checkbox', value: id, checked: checked.has(id) });
+            input.onchange = () => {
+                if (input.checked) {
+                    for (const other of list.querySelectorAll('input')) {
+                        if ((other.value === '*') !== (id === '*')) other.checked = false;
+                    }
+                }
+            };
+            row.append(input, el('span', name));
+            return row;
+        }));
+    }
+
+    function renderClients(clients, enabled) {
+        const key = JSON.stringify([enabled, clients.map(c => [c.id,c.name,c.agent,c.online,c.library_ids,c.directories,describeClientLibraries(c)])]);
+        if (key === clientKey) return;
+        clientKey = key;
+        const rows = clients.map(client => {
             const row = el('div', null, 'automation-client');
             const head = el('div', null, 'automation-entry');
-            const statusText = client.online ? ` · ${t('在线')}` : '';
-            head.append(el('strong', client.name), el('span', `${client.agent ? `${client.agent}` : ''}${statusText}`, 'sub'));
-            row.append(head, el('p', describeClientLibraries(client), 'sub'));
-            for (const directory of client.directories || []) row.append(el('p', directory.path, 'sub automation-path'));
-            const showSnippet = async format => {
-                const text = await desktop.automation.configuration(client.id, true, format);
-                const config = el('pre', text, 'automation-config');
-                row.querySelector('pre')?.remove();
-                row.append(config);
+            const online = enabled && client.online;
+            const status = el('span', null, 'automation-state');
+            status.append(el('i', null, online ? 'mcp-dot online' : 'mcp-dot'),
+                el('span', !enabled ? t('MCP 未开启') : online ? [client.agent, t('在线')].filter(Boolean).join(' · ') : t('等待连接')));
+            head.append(el('strong', client.name), status);
+            row.append(head, el('p', describeClientLibraries(client) || t('暂无可用音效库'), 'sub'));
+            for (const dir of client.directories || []) row.append(el('p', dir.path, 'sub'));
+            const actions = el('div', null, 'automation-client-actions');
+            const format = el('select');
+            format.setAttribute('aria-label', t('MCP 客户端配置格式'));
+            for (const tab of formats()) format.append(Object.assign(el('option', tab.textContent), { value: tab.dataset.fmt }));
+            format.value = selectedFormat;
+            format.onchange = () => selectFormat(format.value);
+            actions.append(format, button(t('复制配置'), async () => {
+                await desktop.automation.configuration(client.id, true, format.value);
+                selectedClientId = client.id;
+                renderHub();
                 say(t('已复制'));
-            };
-            const actions = el('div', null, 'set-row');
-            actions.append(
-                button(t('复制通用 JSON'), () => showSnippet('json')),
-                button(t('复制 Claude Code'), () => showSnippet('claude_code')),
-                button(t('复制 Codex 配置'), () => showSnippet('toml')),
-                button(t('撤销授权'), async () => {
-                    await api.delete(`${base}/clients/${client.id}`);
-                    await settings();
-                })
-            );
+            }), button(t('撤销授权'), async () => {
+                if (!await w.confirm(t('撤销「{name}」的访问权限并取消其进行中的任务？', { name: client.name }))) return;
+                await api.delete(base + '/clients/' + client.id);
+                await settings();
+            }));
             row.append(actions);
             return row;
         });
-        $('automationClients').replaceChildren(...(clients.length ? clients : [el('p', t('暂无授权客户端'), 'sub')]));
+        if (!rows.length && $('automationForm').classList.contains('hidden')) rows.push(el('p', t('暂无授权客户端'), 'sub'));
+        $('automationClients').replaceChildren(...rows);
+    }
+
+    async function settings() {
+        const request = ++refreshId;
+        const data = await api.get(base + '/live');
+        if (request !== refreshId) return;
+        liveData = data;
+        reviews = data.presentations || [];
+        if (!initializedLive) {
+            initializedLive = true;
+            lastPresentationSeq = reviews.reduce((seq, item) => Math.max(seq, Number(item.seq) || 0), 0);
+            lastCatalogRevision = Number(data.catalog_revision) || 0;
+        }
+        renderLibraries();
+        renderDirectories();
         renderHub();
+        renderReviews();
         schedule();
-        await poll();
     }
 
     function renderReviews() {
         $('automationNotice').hidden = autoStage || !reviews.length;
+        const key = JSON.stringify(reviews);
+        if (key === reviewKey) return;
+        reviewKey = key;
         $('automationReviews').replaceChildren(...(reviews.length ? [...reviews].reverse().map(item => {
             const row = el('div', null, 'automation-entry');
             const label = item.note || `${item.client_name} · ${t(item.result_id ? '自动化渲染' : '检索结果')}`;
@@ -309,12 +400,13 @@
     }
 
     async function poll() {
-        if (polling || document.hidden) return;
+        if (polling || document.hidden || accessPending) return;
+        const request = refreshId;
         polling = true;
         try {
             const data = await api.get(`${base}/live`);
+            if (request !== refreshId) return;
             liveData = data;
-            settingsData = data;
             reviews = data.presentations || [];
 
             const maxPresSeq = reviews.reduce((max, item) => Math.max(max, Number(item.seq) || 0), 0);
@@ -333,6 +425,7 @@
                         !state.aiStage && w.loadItems(true),
                         refreshFolderScopeOptions(true)
                     ]);
+                    renderLibraries();
                 }
                 // Instant live auto-stage whenever AI calls show_in_soundbot (no manual click needed!).
                 const latestNew = reviews.filter(item => (Number(item.seq) || 0) > lastPresentationSeq).at(-1);
@@ -349,7 +442,10 @@
             renderHub();
             schedule();
         } catch {
-            // Keep polling quiet during backend restarts.
+            if (request === refreshId && liveData) {
+                for (const client of liveData.clients || []) client.online = false;
+                renderHub();
+            }
         } finally {
             polling = false;
         }
@@ -368,33 +464,36 @@
             await poll();
         }));
 
-        $('mcpQuickToggle')?.addEventListener('click', () => attempt(async () => {
-            const currentlyOn = Boolean(liveData?.enabled ?? settingsData?.enabled);
-            const next = !currentlyOn;
-            $('mcpQuickToggle').disabled = true;
+        async function toggleAccess(quick) {
+            if (accessPending) return;
+            accessPending = true;
+            $('automationEnabled').disabled = $('mcpQuickToggle').disabled = true;
             try {
-                if (next) {
-                    const result = await api.post(`${base}/quick-enable`, { enabled: true });
-                    liveData = result;
-                    settingsData = result;
-                    renderHub();
-                    const box = $('mcpConfigBox');
-                    if (box && box.classList.contains('hidden')) {
-                        box.classList.remove('hidden');
-                        $('mcpConfigToggle')?.setAttribute('aria-expanded', 'true');
-                    }
-                    await renderConfigPreview();
-                    say(t('MCP 已启用，复制配置即可接入任意 AI 客户端'));
+                const next = !liveData?.enabled;
+                if (next && !liveData?.clients?.length && quick) {
+                    if (!await w.confirm(t('允许此客户端访问全部现有和新建音效库？试听片段可能发送给云端模型。'))) return;
+                    const created = await api.post(base + '/quick-enable', { enabled: true });
+                    selectedClientId = created.active_client_id;
                 } else {
-                    await api.put(`${base}/settings`, { enabled: false });
-                    await poll();
-                    say(t('MCP 已关闭'));
+                    await api.put(base + '/settings', { enabled: next });
                 }
-                schedule();
+                await settings();
+                if (next && quick) {
+                    $('mcpConfigBox').classList.remove('hidden');
+                    $('mcpConfigToggle').setAttribute('aria-expanded', 'true');
+                    await renderConfigPreview();
+                } else if (next && !liveData.clients.length) setForm(true);
             } finally {
-                $('mcpQuickToggle').disabled = false;
+                accessPending = false;
+                $('automationEnabled').disabled = $('mcpQuickToggle').disabled = false;
             }
-        }));
+        }
+        $('mcpQuickToggle').onclick = () => attempt(() => toggleAccess(true));
+        $('automationEnabled').onclick = () => attempt(() => toggleAccess(false));
+        $('mcpConfigClient').onchange = e => {
+            selectedClientId = e.target.value;
+            renderHub();
+        };
 
         $('mcpAutoStage')?.addEventListener('click', () => {
             autoStage = !autoStage;
@@ -410,35 +509,17 @@
             const opening = box.classList.contains('hidden');
             box.classList.toggle('hidden', !opening);
             $('mcpConfigToggle').setAttribute('aria-expanded', String(opening));
-            if (opening) {
-                if (!(liveData?.clients?.length)) {
-                    const result = await api.post(`${base}/quick-enable`, { enabled: true });
-                    liveData = result;
-                    settingsData = result;
-                    renderHub();
-                    schedule();
-                }
-                await renderConfigPreview();
-            }
+            if (opening) await renderConfigPreview();
         }));
 
         for (const tab of document.querySelectorAll('#mcpFormatTabs button')) {
             tab.addEventListener('click', () => {
-                selectedFormat = tab.dataset.fmt || 'json';
-                localStorage.setItem('soundbot-mcp-format', selectedFormat);
-                renderHub();
+                selectFormat(tab.dataset.fmt);
             });
         }
 
         $('mcpCopyConfig')?.addEventListener('click', () => attempt(async () => {
-            let client = activeClient();
-            if (!client) {
-                const result = await api.post(`${base}/quick-enable`, { enabled: true });
-                liveData = result;
-                settingsData = result;
-                client = activeClient();
-                renderHub();
-            }
+            const client = activeClient();
             if (!client) return;
             await desktop.automation.configuration(client.id, true, selectedFormat);
             await renderConfigPreview();
@@ -455,15 +536,18 @@
             document.querySelector('[data-settings="ai"]').click();
         });
 
-        $('mcpExportDirBtn')?.addEventListener('click', () => attempt(async () => {
-            const chosen = await desktop.automation.chooseDirectory();
-            if (!chosen) return;
+        async function setDirectory(reset) {
+            const chosen = reset ? null : await desktop.automation.chooseDirectory();
+            if (!reset && !chosen) return;
+            await api.put(base + '/workspace', { export_directory: chosen });
             customExportDir = chosen;
-            localStorage.setItem('soundbot-mcp-export-dir', chosen);
-            renderHub();
-            syncWorkspaceToBackend();
+            if (chosen) localStorage.setItem('soundbot-mcp-export-dir', chosen);
+            else localStorage.removeItem('soundbot-mcp-export-dir');
+            await settings();
             say(t('已更新 AI 默认导出目录'));
-        }));
+        }
+        $('mcpExportDirBtn').onclick = $('automationChooseDir').onclick = () => attempt(() => setDirectory(false));
+        $('automationResetDir').onclick = () => attempt(() => setDirectory(true));
 
         $('mcpFolderScope')?.addEventListener('change', event => {
             folderScopeMode = event.target.value;
@@ -477,10 +561,11 @@
             }
         });
 
-        $('automationEnabled').onchange = () => attempt(async () => {
-            await api.put(`${base}/settings`, { enabled: $('automationEnabled').checked });
-            await settings();
-        });
+        $('automationAddClient').onclick = () => {
+            setForm($('automationForm').classList.contains('hidden'));
+            clientKey = null;
+            renderHub();
+        };
         $('automationAddDirectory').onclick = () => attempt(async () => {
             const path = await desktop.automation.chooseDirectory();
             if (path) directories.add(path);
@@ -493,11 +578,13 @@
             }
             $('automationCreate').disabled = true;
             try {
-                await api.post(`${base}/clients`, {
+                const client = await api.post(`${base}/clients`, {
                     name: $('automationClientName').value.trim(),
                     library_ids,
                     directories: [...directories]
                 });
+                selectedClientId = client.id;
+                setForm(false);
                 await settings();
             } finally {
                 $('automationCreate').disabled = false;
@@ -506,12 +593,15 @@
         $('automationNotice').onclick = () => {
             w.modal('ovSettings');
             document.querySelector('[data-settings="automation"]').click();
+            $('automationHistory').open = true;
+            $('automationHistory').scrollIntoView({ block: 'nearest' });
         };
     });
 
     window.addEventListener('soundbot-ready', () => attempt(async () => {
-        await refreshFolderScopeOptions(true);
-        await settings();
+        schedule();
+        await api.put(base + '/workspace', { export_directory: customExportDir, auto_stage: autoStage });
+        await Promise.all([refreshFolderScopeOptions(true), settings()]);
         syncWorkspaceToBackend();
     }));
     window.addEventListener('soundbot-workspace-change', () => {
@@ -521,8 +611,11 @@
     window.addEventListener('soundbot-language', () => {
         renderDirectories();
         void refreshFolderScopeOptions(false);
+        clientKey = reviewKey = activityKey = null;
+        renderLibraries();
+        renderReviews();
         renderHub();
-        if (settingsData && !$('settings-automation').classList.contains('hidden')) attempt(settings);
+        $('automationAddClient').textContent = $('automationForm').classList.contains('hidden') ? t('新增客户端') : t('取消');
     });
     document.addEventListener('visibilitychange', () => {
         if (!document.hidden) void poll();

@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Huckrick/SoundBot/releases/latest"><img src="https://img.shields.io/badge/release-v2.1.2-18181b?style=flat-square&labelColor=09090b" alt="Release v2.1.2"></a>
+  <a href="https://github.com/Huckrick/SoundBot/releases/latest"><img src="https://img.shields.io/badge/release-v2.1.3-18181b?style=flat-square&labelColor=09090b" alt="Release v2.1.3"></a>
   <a href="https://github.com/Huckrick/SoundBot/actions/workflows/validate.yml"><img src="https://img.shields.io/github/actions/workflow/status/Huckrick/SoundBot/validate.yml?branch=main&style=flat-square&label=CI&labelColor=09090b" alt="CI status"></a>
   <a href="#architecture"><img src="https://img.shields.io/badge/backend-Rust%202024%20%C2%B7%20FFmpeg%208-27272a?style=flat-square&labelColor=09090b" alt="Rust 2024 and FFmpeg 8"></a>
   <a href="docs/automation.md"><img src="https://img.shields.io/badge/MCP-11%20Tools%20%C2%B7%20STDIO-27272a?style=flat-square&labelColor=09090b" alt="Universal MCP Server"></a>
@@ -45,22 +45,22 @@ SoundBot brings instant offline sound search, true mono/stereo HiDPI waveform & 
 
 ## Download SoundBot
 
-The current source version is **v2.1.2 (stable)**.
+The current source version is **v2.1.3 (stable)**.
 
-| Platform | v2.1.2 Installer | Runtime Bundle |
+| Platform | v2.1.3 Installer | Runtime Bundle |
 | --- | --- | --- |
-| **Windows 10 / 11 (x64)** | [SoundBot-Setup-2.1.2.exe](https://github.com/Huckrick/SoundBot/releases/download/v2.1.2/SoundBot-Setup-2.1.2.exe) | Native Rust backend + FFmpeg 8.1.4 DLLs + official SQLite 3.55.0 DLL |
-| **macOS 14+ (Apple silicon)** | [SoundBot-2.1.2-arm64.dmg](https://github.com/Huckrick/SoundBot/releases/download/v2.1.2/SoundBot-2.1.2-arm64.dmg) | Native Rust backend + FFmpeg 8.1.4 dylibs (ad-hoc signed) |
-| **Verification & Sources** | [SHA256SUMS.txt](https://github.com/Huckrick/SoundBot/releases/download/v2.1.2/SHA256SUMS.txt) · [ffmpeg-8.1.4.tar.xz](https://github.com/Huckrick/SoundBot/releases/download/v2.1.2/ffmpeg-8.1.4.tar.xz) | Checksums & corresponding LGPL-2.1 FFmpeg source |
+| **Windows 10 / 11 (x64)** | [SoundBot-Setup-2.1.3.exe](https://github.com/Huckrick/SoundBot/releases/download/v2.1.3/SoundBot-Setup-2.1.3.exe) | Native Rust backend + FFmpeg 8.1.4 DLLs + official SQLite 3.55.0 DLL |
+| **macOS 14+ (Apple silicon)** | [SoundBot-2.1.3-arm64.dmg](https://github.com/Huckrick/SoundBot/releases/download/v2.1.3/SoundBot-2.1.3-arm64.dmg) | Native Rust backend + FFmpeg 8.1.4 dylibs (ad-hoc signed) |
+| **Verification & Sources** | [SHA256SUMS.txt](https://github.com/Huckrick/SoundBot/releases/download/v2.1.3/SHA256SUMS.txt) · [ffmpeg-8.1.4.tar.xz](https://github.com/Huckrick/SoundBot/releases/download/v2.1.3/ffmpeg-8.1.4.tar.xz) | Checksums & corresponding LGPL-2.1 FFmpeg source |
 
-> Close SoundBot before updating, then install over the previous stable release. Existing schema v9 libraries open in place, schema v0–v8 libraries back up (`VACUUM INTO`) and migrate automatically, and original audio files on disk are never moved or modified. The macOS app is ad-hoc signed and the Windows installer ships unsigned. [Release v2.1.2](https://github.com/Huckrick/SoundBot/releases/tag/v2.1.2)
+> Close SoundBot before updating, then install over the previous stable release. Existing schema v9 libraries open in place, schema v0–v8 libraries back up (`VACUUM INTO`) and migrate automatically, and original audio files on disk are never moved or modified. The macOS app is ad-hoc signed and the Windows installer ships unsigned. [Release v2.1.3](https://github.com/Huckrick/SoundBot/releases/tag/v2.1.3)
 
 ---
 
-## What's New in v2.1.2
+## What's New in v2.1.3
 
-- **Manage custom collections.** Delete or rename collections directly from the left sidebar (hover action and context menu) or the right-hand Collections panel while keeping all sound assets and original audio files intact.
-- **Reliable sidebar view switching.** Switching between Folder, Tag, Collection, and Favorites tabs immediately clears stale view content, cancels superseded requests and folder expansions, avoids redundant catalog reloads, and guards facets queries against malformed tag JSON.
+- **Listen before delivery.** An audio-capable agent can audition selected sounds, replay one candidate, apply master effects and check a section of the rendered mix before export.
+- **Control client access.** Choose libraries per client, copy the right configuration and set preferred output folders. Opening the configuration panel no longer grants access.
 
 ---
 
@@ -72,7 +72,9 @@ Switch effortlessly between the Library and the streamlined **Workbench**. Conne
 ![SoundBot connected to AudioMesh Studio with a three-track staggered layered mix, fade curves, and docked library](docs/images/rust-audiomesh-workspace.png)
 
 ### Universal MCP & API Hub
-Toggle MCP on from the right-hand **AI & MCP Hub** (or **Settings → Automation & MCP**), pick a folder scope, and copy ready-to-use STDIO configurations for **Claude Code / Desktop**, **Cursor**, **Codex**, **Antigravity**, or generic JSON/CLI clients. Connected agents light up the topbar green status pill and autonomously run `get_context`, `browse_library`, `search_sounds`, `inspect_sounds`, `get_audio_previews`, `organize_library`, `show_in_soundbot`, `render_mix`, and `export_audio` while original source audio stays strictly read-only. [Tool contract & setup](docs/automation.md)
+Enable MCP in **Settings → Automation & MCP**. Choose the libraries to share and copy the STDIO configuration for your client. Quick enable shares all libraries, including new ones. Folder filters narrow a search within that scope.
+
+**Listening with an agent** — Search locally first. An audio-capable client can pass short WAV excerpts to the model, replay one candidate, then audition a section of the rendered mix before export. A connection indicator or desktop playback alone cannot confirm model input. [Connect Codex and verify audio delivery](docs/automation.md#agent-listening)
 
 ![SoundBot Dark Liquid Obsidian Glass Universal MCP & API Hub showing live Claude connection, one-click JSON config, and stereo waveform](docs/images/rust-automation.png)
 

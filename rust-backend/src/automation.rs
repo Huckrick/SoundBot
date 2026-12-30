@@ -515,6 +515,27 @@ impl Service {
         Ok(fallback.canonicalize().unwrap_or(fallback))
     }
 
+    fn client_export_dir(&self, db: &Connection, client: &Client) -> Result<PathBuf> {
+        let paths = db.query(
+            "SELECT path FROM automation_directories WHERE client_id=? ORDER BY rowid",
+            &[Text(&client.id)],
+        )?;
+        for path in paths {
+            let registered = PathBuf::from(&path);
+            if registered.is_dir()
+                && display_path(&registered.canonicalize()?)? == path
+                && !self.is_protected_library_dir(db, &registered)?
+            {
+                return Ok(registered);
+            }
+        }
+        let fallback = self.default_export_dir()?;
+        if self.is_protected_library_dir(db, &fallback)? {
+            return Err(audio_job::source_protected());
+        }
+        Ok(fallback)
+    }
+
     pub(super) fn is_protected_library_dir(&self, db: &Connection, target: &Path) -> Result<bool> {
         let Ok(physical) = target.canonicalize() else {
             return Ok(false);
@@ -680,7 +701,6 @@ impl Service {
             db.query("UPDATE automation_settings SET value='true' WHERE key='enabled'", &[])?;
             first.to_owned()
         } else {
-            let export_dir = self.default_export_dir()?;
             let name = payload["name"]
                 .as_str()
                 .map(str::trim)
@@ -691,7 +711,7 @@ impl Service {
                 &json!({
                     "name": name,
                     "library_ids": ["*"],
-                    "directories": [display_path(&export_dir)?]
+                    "directories": []
                 }),
             )?;
             created["id"].as_str().unwrap_or_default().to_owned()
@@ -741,7 +761,7 @@ impl Service {
         if raw_dirs.len() > 20 {
             return Err(invalid());
         }
-        let directories: HashSet<PathBuf> = raw_dirs
+        let mut directories: Vec<PathBuf> = raw_dirs
             .iter()
             .map(|item| {
                 let path = item
@@ -761,6 +781,9 @@ impl Service {
                     })
             })
             .collect::<Result<_>>()?;
+        // The first available destination is the default. Keep the user's order.
+        let mut unique = HashSet::new();
+        directories.retain(|directory| unique.insert(directory.clone()));
         let id = security::id();
         let token = security::secret()?;
         let path = security::credential_path(&self.profile, &id)?;
@@ -1000,11 +1023,23 @@ impl Service {
         Ok(workflow)
     }
 
+    fn visible_focus(&self, libraries: &[Value]) -> Value {
+        let workspace = self.workspace_snapshot();
+        if libraries
+            .iter()
+            .any(|library| library["id"] == workspace.library_id)
+        {
+            workspace.to_json()
+        } else {
+            Value::Null
+        }
+    }
+
     fn context(&self, db: &Connection, client: &Client) -> Result<Value> {
         self.touch_presence(client, "get_context", None);
         let libraries = self.accessible_libraries(client)?;
         let dirs = db.query_map(
-            "SELECT id,path FROM automation_directories WHERE client_id=?",
+            "SELECT id,path FROM automation_directories WHERE client_id=? ORDER BY rowid",
             &[Text(&client.id)],
             |row| {
                 let path = row.text(1)?;
@@ -1020,16 +1055,15 @@ impl Service {
             },
         )?;
         let default_export = self
-            .default_export_dir()
+            .client_export_dir(db, client)
             .ok()
             .and_then(|p| display_path(&p).ok());
-        let workspace = self.workspace_snapshot();
         Ok(json!({
             "connected": true,
             "version": env!("CARGO_PKG_VERSION"),
             "instance_id": self.instance,
             "libraries": libraries,
-            "active_focus": workspace.to_json(),
+            "active_focus": self.visible_focus(&libraries),
             "output_directories": dirs,
             "default_export_directory": default_export,
             "free_export": true,
@@ -1050,6 +1084,12 @@ impl Service {
                 "direct_stage_control": true,
                 "free_export": true,
                 "audio_preview": true,
+                "audio_content_type": "audio/wav",
+                "preview_index": true,
+                "render_audition": true,
+                "direct_asset_audition": true,
+                "master_effects": true,
+                "audio_budget_max_seconds": 3600,
                 "mix_render": true,
                 "builtin_effects": ["eq", "compressor", "reverb", "normalize"],
                 "preview_max_seconds": 30,
@@ -1072,7 +1112,6 @@ impl Service {
             None
         };
         let libraries = self.accessible_libraries(client)?;
-        let workspace = self.workspace_snapshot();
         self.record_activity(
             client,
             "browse_library",
@@ -1089,7 +1128,7 @@ impl Service {
         let mut out = json!({
             "library_id": project,
             "libraries": libraries,
-            "active_focus": workspace.to_json(),
+            "active_focus": self.visible_focus(&libraries),
             "folder": folder,
             "folders": folders,
         });
@@ -1103,7 +1142,15 @@ impl Service {
     }
 
     fn search(&self, db: &Connection, client: &Client, payload: &Value) -> Result<Value> {
-        let project = self.resolve_library(client, payload["library_id"].as_str())?;
+        let project = match (
+            payload["workflow_id"].as_str(),
+            payload["library_id"].as_str(),
+        ) {
+            (Some(id), None) => {
+                field(&self.workflow(db, client, id)?, "project_id", 128)?.to_owned()
+            }
+            (_, requested) => self.resolve_library(client, requested)?,
+        };
         let mut query = json!({});
         for key in [
             "folder",
@@ -1212,6 +1259,7 @@ impl Service {
             "workflow_id": workflow,
             "library_id": project,
             "folder_used": resolved_folder,
+            "usage": self.workflow(db, client, &workflow)?["usage"],
             "total": total,
             "files": files.iter().map(|item| public_asset(item, false)).collect::<Vec<_>>(),
             "next_cursor": next,
@@ -1260,6 +1308,7 @@ impl Service {
         Ok(json!({
             "workflow_id": id,
             "library_id": project,
+            "usage": self.workflow(db, client, &id)?["usage"],
             "files": items.iter().map(|item| public_asset(item, true)).collect::<Vec<_>>()
         }))
     }

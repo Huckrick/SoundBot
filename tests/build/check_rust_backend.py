@@ -140,7 +140,7 @@ async def check_native_stdio(executable, root):
                 assert [tool.model_dump(by_alias=True, exclude_none=True) for tool in result.tools] == expected
                 reply = await session.call_tool("get_context", {})
                 assert reply.is_error and json.loads(reply.content[0].text)["code"] == "soundbot_unavailable"
-    print("Native stdio negotiated both protocol generations and returned the exact nine tools.")
+    print(f"Native stdio negotiated both protocol generations and returned all {len(expected)} tools.")
 
 
 async def check_native_live_stdio(executable, environment, client_id, expected_asset):
@@ -158,15 +158,15 @@ async def check_native_live_stdio(executable, environment, client_id, expected_a
             async def result(name, **arguments):
                 return json.loads((await call(name, **arguments)).content[0].text)
 
-            async def completed(name, **arguments):
-                job = await result(name, request=arguments)
+            async def completed(job):
                 while job["state"] in {"pending", "running"}:
                     await asyncio.sleep(.025)
                     job = await result("get_job", job_id=job["job_id"])
                 assert job["state"] == "completed", job
-                return job["result"]
+                return job
 
             context = await result("get_context")
+            assert context["capabilities"]["render_audition"]
             found = await result("search_sounds", request={"library_id": "default", "query": "中文"})
             assert found["files"][0]["id"] == expected_asset, found
             workflow = found["workflow_id"]
@@ -179,15 +179,45 @@ async def check_native_live_stdio(executable, environment, client_id, expected_a
             assert preview.mime_type == "audio/wav"
             with wave.open(io.BytesIO(pcm)) as wav:
                 assert (wav.getnchannels(), wav.getframerate(), wav.getnframes()) == (2, 48000, 12000)
-            rendered = await completed(
-                "render_mix", workflow_id=workflow, idempotency_key="native-render", bits=16,
-                tracks=[{"clips": [{"file_id": expected_asset, "offset": .125, "duration": .25}]}],
-            )
-            exported = await completed(
-                "export_audio", workflow_id=workflow, result_id=rendered["result_id"],
-                directory_id=context["output_directories"][0]["id"], idempotency_key="native-export",
-            )
-            assert Path(exported["path"]).read_bytes() == pcm
+            assert json.loads(reply.content[0].text)["usage"]["sent_seconds"] == .25
+            queued = await completed(await result("get_audio_previews", request={
+                "library_id": "default", "include_audio": False,
+                "clips": [{"asset_id": expected_asset, "duration": .1},
+                          {"asset_id": expected_asset, "start": .125, "duration": .25}],
+            }))
+            assert queued["usage"]["sent_seconds"] == 0
+            single = await call("get_job", job_id=queued["job_id"], include_audio=True, preview_index=1)
+            assert [item.data for item in single.content if item.type == "audio"] == [preview.data]
+            assert json.loads(single.content[0].text)["usage"]["sent_seconds"] == .25
+            limited = await result("search_sounds", request={"query": "中文", "audio_budget_seconds": 1})
+            batch = await session.call_tool("get_audio_previews", {"request": {
+                "workflow_id": limited["workflow_id"],
+                "clips": [{"asset_id": expected_asset, "duration": .5}] * 3,
+            }})
+            assert batch.is_error and all(item.type != "audio" for item in batch.content)
+            error = json.loads(batch.content[0].text)
+            assert error["code"] == "audio_budget_exceeded"
+            status = await result("get_job", job_id=error["job_id"])
+            assert status["usage"]["sent_seconds"] == 0
+
+            rendered = await completed(await result("render_mix", request={
+                "workflow_id": workflow, "idempotency_key": "native-render", "bits": 16,
+                "tracks": [{"clips": [{"file_id": expected_asset, "offset": .125, "duration": .25}]}],
+            }))
+            audition = await call("get_job", job_id=rendered["job_id"], include_audio=True,
+                                  audio_start=.05, audio_duration=.1)
+            assert json.loads(audition.content[0].text)["result"] == rendered["result"]
+            [mix] = [item for item in audition.content if item.type == "audio"]
+            with wave.open(io.BytesIO(base64.b64decode(mix.data, validate=True))) as wav:
+                assert wav.getnframes() == 4800
+                assert wav.readframes(4800) == pcm[44 + 2400 * 4:44 + 7200 * 4]
+            exported = await completed(await result("export_audio", request={
+                "result_id": rendered["result"]["result_id"],
+                "directory_id": context["output_directories"][0]["id"], "idempotency_key": "native-export",
+            }))
+            assert Path(exported["result"]["path"]).read_bytes() == pcm
+            invalid = await session.call_tool("get_job", {"job_id": exported["job_id"], "include_audio": True})
+            assert invalid.is_error and json.loads(invalid.content[0].text)["code"] == "audio_unavailable"
     print("Native stdio and Rust desktop service shared catalog, PCM, render and export over loopback.")
 
 

@@ -1292,12 +1292,22 @@ mod tests {
             assert_eq!(agent(Method::GET,"/admin/settings",Value::Null).await.status(), StatusCode::FORBIDDEN);
             let context = parse(agent(Method::GET,"/context",Value::Null).await).await;
             let directory = context["output_directories"][0]["id"].as_str().unwrap();
+            assert_eq!(context["capabilities"]["render_audition"], true);
+            parse(admin(Method::PUT, "/workspace", json!({"library_id":"other","selected_ids":["private"]})).await).await;
+            assert!(parse(agent(Method::GET,"/context",Value::Null).await).await["active_focus"].is_null());
+            assert!(parse(agent(Method::POST,"/browse",json!({})).await).await["active_focus"].is_null());
+            parse(admin(Method::PUT, "/workspace", json!({"library_id":"default","selected_ids":[]})).await).await;
             let search = parse(agent(Method::POST,"/search",json!({"library_id":"default","query":"original"})).await).await;
             let asset = search["files"][0]["id"].as_str().unwrap();
             let workflow = search["workflow_id"].as_str().unwrap();
             assert!(search["files"][0].get("path").is_none());
             let rejected = agent(Method::POST,"/search",json!({"library_id":"forbidden"})).await;
             assert_eq!(rejected.status(), StatusCode::FORBIDDEN);
+            let clips = json!([{"asset_id":asset,"duration":0.01}]);
+            assert_eq!(agent(Method::POST,"/previews",json!({"library_id":"forbidden","clips":clips})).await.status(),StatusCode::FORBIDDEN);
+            assert_eq!(agent(Method::POST,"/previews",json!({"workflow_id":workflow,"library_id":"other","clips":clips})).await.status(),StatusCode::CONFLICT);
+            assert_eq!(agent(Method::POST,"/renders",json!({"master_effects":[{"kind":"vst3"}],
+                "tracks":[{"clips":[{"file_id":asset,"duration":0.01}]}]})).await.status(),StatusCode::BAD_REQUEST);
             let preview = agent(Method::POST,"/previews",json!({"workflow_id":workflow,"clips":[{"asset_id":asset,"duration":0.01}]})).await;
             assert_eq!(preview.status(),StatusCode::ACCEPTED);
             let pending: Value = serde_json::from_slice(&preview.into_body().collect().await.unwrap().to_bytes()).unwrap();
@@ -1525,7 +1535,7 @@ mod tests {
             assert!(free_export_dir.join("hero_step.wav").is_file());
 
             // IRON RULE: exporting into a registered library source directory MUST be rejected!
-            let blocked = agent(Method::POST, "/exports", json!({"asset_id":asset_id,"output_dir":lib_dir,"name":"overwrite_attempt"})).await;
+            let blocked = agent(Method::POST, "/exports", json!({"asset_id":asset_id,"output_dir":lib_dir.join("new"),"name":"overwrite_attempt"})).await;
             assert_eq!(blocked.status(), StatusCode::ACCEPTED);
             let blocked_job: Value = serde_json::from_slice(&blocked.into_body().collect().await.unwrap().to_bytes()).unwrap();
             let blocked_path = format!("/jobs/{}", blocked_job["job_id"].as_str().unwrap());
@@ -1536,7 +1546,7 @@ mod tests {
             };
             assert_eq!(blocked_done["state"], "failed", "{blocked_done}");
             assert_eq!(blocked_done["error"]["code"], "source_protected");
-            assert!(!lib_dir.join("overwrite_attempt.wav").exists());
+            assert!(!lib_dir.join("new").exists());
             assert_eq!(fs::read(&input).unwrap(), original);
         });
     }
